@@ -1,10 +1,11 @@
 # 🛠️ Enterprise Patching Runbook & Validation Toolkit (Windows & Linux)
 
+[![Script Linting & Validation](https://github.com/stathislag/manual-patching-guide/actions/workflows/lint.yml/badge.svg)](https://github.com/stathislag/manual-patching-guide/actions/workflows/lint.yml)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20Server%20%7C%20Enterprise%20Linux-0078D6?style=flat-square)
 ![Automation](https://img.shields.io/badge/Scripts-PowerShell%20%7C%20Bash-2EA44F?style=flat-square)
-![Focus](https://img.shields.io/badge/Focus-Change%20Management%20%26%20Incident%20Prevention-orange?style=flat-square)
+![License](https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square)
 
-An operational runbook and lightweight pre-flight validation toolkit for **Windows Server** and **Enterprise Linux** (RHEL, Oracle Linux, SUSE, Ubuntu/Debian). Built for systems engineers handling **out-of-band critical CVEs**, standalone hosts, or troubleshooting failed jobs from central patch management platforms (WSUS, Tanium, SUSE Manager, Satellite).
+An operational runbook and lightweight **Pre-Flight & Post-Patch Validation Toolkit** for **Windows Server** and **Enterprise Linux** (SLES/openSUSE, RHEL, Oracle Linux, AlmaLinux, Ubuntu/Debian). Built for systems engineers handling **out-of-band critical CVEs**, standalone hosts, or troubleshooting failed jobs from central patch management platforms (WSUS, Tanium, SUSE Manager, Satellite).
 
 ---
 
@@ -14,9 +15,10 @@ An operational runbook and lightweight pre-flight validation toolkit for **Windo
 3. [Cross-Platform Command Matrix](#-cross-platform-command-matrix)
 4. [Windows Server Patching Playbook](#-windows-server-patching-playbook)
 5. [Enterprise Linux Patching Playbook](#-enterprise-linux-patching-playbook)
-6. [Pre-Flight Validation Scripts](#-pre-flight-validation-scripts)
-7. [Troubleshooting & Recovery Matrix](#-troubleshooting--recovery-matrix)
-8. [KPIs & Golden Rules](#-kpis--golden-rules)
+6. [Validation Scripts (Pre-Flight & Post-Patch)](#-validation-scripts-pre-flight--post-patch)
+7. [Example Console Output](#-example-console-output)
+8. [Troubleshooting & Recovery Matrix](#-troubleshooting--recovery-matrix)
+9. [KPIs & Golden Rules](#-kpis--golden-rules)
 
 ---
 
@@ -41,15 +43,15 @@ Treat updates as **Out-of-Band / Emergency** when they:
 
 ```text
 [1. Pre-Flight] ──▶ [2. Protect] ──▶ [3. Execute] ──▶ [4. Verify] ──▶ [5. Sign-Off]
- Disk / Uptime      VM Snapshot /    Install KBs /    Reboot / Logs    Close Change
- Pending Reboot     Backup Check     Packages         Service Health   & Update CMDB
+ Disk / Uptime      VM Snapshot /    Install KBs /    Reboot / Logs    Export Report
+ Pending Reboot     Backup Check     Packages         Service Health   & Close Ticket
 ```
 
-1. **Pre-Flight Check:** Run the validation scripts (`scripts/`) to verify disk space (`/boot` and `C:\`), pending reboots, and baseline service health.
+1. **Pre-Flight Check:** Run `Invoke-PrePatchCheck.ps1` or `pre-patch-check.sh` to verify disk space (`/boot` and `C:\`), pending reboots, and baseline service health.
 2. **Protection:** Confirm a recent, verified backup (e.g., Commvault) and take a hypervisor snapshot (VMware/Hyper-V) before touching production workloads.
 3. **Execution:** Deploy updates in rings (Dev/Test → Staging → Production).
-4. **Verification:** Reboot if required, inspect setup/package logs, check for stale libraries (`zypper ps -s`), and validate application endpoints.
-5. **Rollback (If Needed):** Uninstall offending KBs, downgrade packages via transaction history, or revert snapshot within the approved maintenance window.
+4. **Post-Patch Verification:** Reboot if required, run `Invoke-PostPatchCheck.ps1` or `post-patch-check.sh`, inspect stale libraries (`zypper ps -s`), and validate application endpoints.
+5. **Sign-Off / Rollback:** Attach the exported post-patch report to the Change Ticket, or trigger rollback within the maintenance window if validation fails.
 
 ---
 
@@ -126,12 +128,49 @@ sudo zypper ps -s                               # Identify processes holding del
 
 ---
 
-## 🧪 Pre-Flight Validation Scripts
+## 🧪 Validation Scripts (Pre-Flight & Post-Patch)
 
-Before starting a maintenance window, run the read-only health check scripts located in `/scripts` to catch common blockers early:
+All validation scripts in `/scripts` are **read-only** by default and return standard exit codes (`0` = Passed, `1` = Blocking issues detected) for easy integration into maintenance workflows.
 
-* **`scripts/Invoke-PrePatchCheck.ps1` (Windows):** Checks administrator context, OS build, uptime, `C:\` free space thresholds, pending reboot registry keys (CBS, Windows Update, PendingFileRenameOperations), Windows Update services, and stopped Automatic services.
-* **`scripts/pre-patch-check.sh` (Linux):** Detects distribution and kernel version, checks `/` and `/boot` disk utilization, inspects active package manager locks (`dpkg`, `yum/dnf`, `zypper`), checks pending reboot flags, and lists failed `systemd` units.
+### Windows Server (PowerShell)
+```powershell
+# Before maintenance window
+.\scripts\Invoke-PrePatchCheck.ps1 -MinFreeSpaceGB 15
+
+# After maintenance window & reboot (exports evidence file for Change Ticket)
+.\scripts\Invoke-PostPatchCheck.ps1 -ExportReport
+```
+
+### Enterprise Linux (Bash)
+```bash
+chmod +x scripts/*.sh
+
+# Before maintenance window
+sudo ./scripts/pre-patch-check.sh
+
+# After maintenance window & reboot (exports evidence file for Change Ticket)
+sudo ./scripts/post-patch-check.sh --report
+```
+
+---
+
+## 🖥️ Example Console Output
+
+```text
+============================================================
+ Linux Post-Patch Verification Report - prod-app-01.corp.local
+ Timestamp: 2026-12-16 03:42:10
+============================================================
+[PASS] OS Release : SUSE Linux Enterprise Server 15 SP5
+[PASS] Active Kernel : 5.14.21-150500.55.83-default
+[PASS] Kernel Alignment : Running latest installed kernel (5.14.21-150500.55.83-default)
+[PASS] Reboot Verification : Recent reboot confirmed (up 14 minutes)
+[PASS] Stale Processes (zypper ps) : 0 processes holding deleted libraries
+[PASS] Systemd Services : All systemd units healthy (0 failed)
+============================================================
+ RESULT: Host passed all post-patch verification checks.
+ Report saved to: post-patch-report-prod-app-01-20261216-0342.txt
+```
 
 ---
 

@@ -25,12 +25,11 @@ echo -e "${CYAN}============================================================${NC
 
 # 1. OS & Kernel Info
 if [ -f /etc/os-release ]; then
+    # shellcheck disable=SC1091
     . /etc/os-release
     OS_NAME="${PRETTY_NAME:-Unknown}"
-    OS_ID="${ID:-unknown}"
 else
     OS_NAME="Unknown Linux"
-    OS_ID="unknown"
 fi
 KERNEL=$(uname -r)
 UPTIME=$(uptime -p 2>/dev/null || uptime)
@@ -76,14 +75,13 @@ done
 if [ -f /var/run/reboot-required ]; then
     log_warn "Pending Reboot" "/var/run/reboot-required exists"
 elif command -v needs-restarting >/dev/null 2>&1; then
-    needs-restarting -r >/dev/null 2>&1
-    if [ $? -eq 1 ]; then
+    if ! needs-restarting -r >/dev/null 2>&1; then
         log_warn "Pending Reboot" "needs-restarting reports a reboot is required"
     else
         log_pass "Pending Reboot" "No pending reboot required"
     fi
 elif command -v zypper >/dev/null 2>&1; then
-    STALE_PROCS=$(zypper ps -s 2>/dev/null | grep -E '^[0-9]+' | wc -l)
+    STALE_PROCS=$(zypper ps -s 2>/dev/null | grep -cE '^[0-9]+' || true)
     if [ "$STALE_PROCS" -gt 0 ]; then
         log_warn "Stale Processes (zypper ps)" "$STALE_PROCS process(es) using deleted files"
     else

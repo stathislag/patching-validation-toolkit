@@ -1,6 +1,6 @@
 # 🛠️ Enterprise Patching Runbook & Validation Toolkit (Windows & Linux)
 
-[![Script Linting & Validation](https://github.com/stathislag/manual-patching-guide/actions/workflows/lint.yml/badge.svg)](https://github.com/stathislag/manual-patching-guide/actions/workflows/lint.yml)
+[![Script Linting & Validation](https://github.com/stathislag/patching-validation-toolkit/actions/workflows/lint.yml/badge.svg)](https://github.com/stathislag/patching-validation-toolkit/actions/workflows/lint.yml)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20Server%20%7C%20Enterprise%20Linux-0078D6?style=flat-square)
 ![Automation](https://img.shields.io/badge/Scripts-PowerShell%20%7C%20Bash-2EA44F?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square)

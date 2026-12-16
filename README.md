@@ -1,6 +1,3 @@
-
-
-
 # 🛠 The Ultimate Guide to Manual Patching on Windows & Linux
 
 ## 👨‍💻 What a Patcher Really Does

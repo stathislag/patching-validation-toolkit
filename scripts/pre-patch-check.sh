@@ -8,16 +8,16 @@
 set -u
 
 NO_COLOR=0
-SHOW_HELP=0
-INVALID_ARG=0
-
 for arg in "$@"; do
     case "$arg" in
         --no-color) NO_COLOR=1 ;;
-        -h|--help) SHOW_HELP=1 ;;
+        -h|--help)
+            echo "Usage: sudo $0 [--no-color]"
+            exit 0
+            ;;
         *)
             echo "Unknown option: $arg" >&2
-            INVALID_ARG=1
+            exit 2
             ;;
     esac
 done

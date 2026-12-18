@@ -64,7 +64,7 @@ function Wait-BeforeExit {
         try {
             [void](Read-Host "Press Enter to finish")
         } catch {
-            # Ignore if host does not support interactive input
+            Write-Verbose "Interactive input not supported: $($_.Exception.Message)"
         }
     }
 }
@@ -238,9 +238,9 @@ if (-not $IsAdmin) {
             $MsiMutex = [System.Threading.Mutex]::OpenExisting("Global\_MSIExecute")
             $ActiveInstallers += "WindowsInstaller(ActiveMSI)"
         } catch [System.Threading.WaitHandleCannotBeOpenedException] {
-            # No active MSI installation
+            Write-Verbose "No active MSI installation detected."
         } catch {
-            # Non-fatal if mutex cannot be inspected
+            Write-Verbose "Could not inspect MSI mutex: $($_.Exception.Message)"
         } finally {
             if ($null -ne $MsiMutex) { $MsiMutex.Dispose() }
         }
@@ -466,7 +466,7 @@ if (-not $DoExport -and $IsInteractiveConsole) {
             Write-Host " Report not saved." -ForegroundColor DarkGray
         }
     } catch {
-        # Ignore if host does not support interactive input
+        Write-Verbose "Interactive report prompt skipped: $($_.Exception.Message)"
     }
 }
 

@@ -16,17 +16,16 @@ for arg in "$@"; do
             if [[ "${BASH_SOURCE[0]:-}" == "${0}" ]]; then
                 exit 0
             fi
-            return 0 2>/dev/null || true
             ;;
         *)
             echo "Unknown option: $arg" >&2
             if [[ "${BASH_SOURCE[0]:-}" == "${0}" ]]; then
                 exit 2
             fi
-            return 2 2>/dev/null || true
             ;;
     esac
 done
+
 
 if [ "$NO_COLOR" -eq 0 ] && [ -t 1 ]; then
     G="\033[0;32m"; Y="\033[1;33m"; R="\033[0;31m"; C="\033[0;36m"; N="\033[0m"

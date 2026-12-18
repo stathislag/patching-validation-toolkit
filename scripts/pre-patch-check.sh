@@ -13,29 +13,20 @@ for arg in "$@"; do
         --no-color) NO_COLOR=1 ;;
         -h|--help)
             echo "Usage: sudo $0 [--no-color]"
-            exit 0
+            if [[ "${BASH_SOURCE[0]:-}" == "${0}" ]]; then
+                exit 0
+            fi
+            return 0 2>/dev/null || true
             ;;
         *)
             echo "Unknown option: $arg" >&2
-            exit 2
+            if [[ "${BASH_SOURCE[0]:-}" == "${0}" ]]; then
+                exit 2
+            fi
+            return 2 2>/dev/null || true
             ;;
     esac
 done
-
-if [ "$SHOW_HELP" -eq 1 ]; then
-    echo "Usage: sudo $0 [--no-color]"
-    if [[ "${BASH_SOURCE[0]:-}" == "${0}" ]]; then
-        exit 0
-    fi
-    return 0 2>/dev/null || true
-fi
-
-if [ "$INVALID_ARG" -eq 1 ]; then
-    if [[ "${BASH_SOURCE[0]:-}" == "${0}" ]]; then
-        exit 2
-    fi
-    return 2 2>/dev/null || true
-fi
 
 if [ "$NO_COLOR" -eq 0 ] && [ -t 1 ]; then
     G="\033[0;32m"; Y="\033[1;33m"; R="\033[0;31m"; C="\033[0;36m"; N="\033[0m"
@@ -134,7 +125,7 @@ for p in /var/run/yum.pid /run/yum.pid /var/run/dnf.pid /run/dnf.pid /var/run/zy
     if [ -f "$p" ]; then
         PID=$(cat "$p" 2>/dev/null || true)
         if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
-            add_row "FAIL" "Pkg Locks" "Active lock $p (PID$PID)"
+            add_row "FAIL" "Pkg Locks" "Active lock $p (PID $PID)"
             LOCK_FOUND=1
         fi
     fi
@@ -200,7 +191,7 @@ fi
 
 HOST=$(hostname -f 2>/dev/null || hostname)
 printf "%b================================================================================%b\n" "$C" "$N"
-printf "%b Linux Pre-Patch Report | %s | %s%b\n" "$C" "$HOST" "$(date '+\%Y-\%m-\%d \%H:\%M:\%S')" "$N"
+printf "%b Linux Pre-Patch Report | %s | %s%b\n" "$C" "$HOST" "$(date '+%Y-%m-%d %H:%M:%S')" "$N"
 printf "%b================================================================================%b\n" "$C" "$N"
 printf "%-6s | %-15s | %s\n" "STATUS" "CHECK" "DETAILS"
 printf -- "-------+-----------------+--------------------------------------------------------\n"

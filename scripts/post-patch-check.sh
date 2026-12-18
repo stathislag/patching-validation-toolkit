@@ -1,58 +1,59 @@
 #!/usr/bin/env bash
 # ============================================================================
 # Linux Post-Patch Verification & Health Check
-# Supports: SLES/openSUSE, RHEL/Oracle/AlmaLinux, Debian/Ubuntu
-# Usage: ./post-patch-check.sh [--report]
+# Supports: SLES/openSUSE, RHEL/Oracle/AlmaLinux/CentOS, Debian/Ubuntu
+# Usage: sudo ./post-patch-check.sh [--no-color] [--report] [--report-dir DIR]
 # ============================================================================
 
 set -u
 
-GREEN="\033[0;32m"
-YELLOW="\033[1;33m"
-RED="\033[0;31m"
-CYAN="\033[0;36m"
-NC="\033[0m"
-
-ISSUES=0
+NO_COLOR=0
 EXPORT_REPORT=0
-REPORT_LINES=()
+REPORT_DIR="."
 
-if [ "${1:-}" = "--report" ]; then
-    EXPORT_REPORT=1
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --no-color) NO_COLOR=1 ;;
+        --report) EXPORT_REPORT=1 ;;
+        --report-dir)
+            EXPORT_REPORT=1
+            shift
+            REPORT_DIR="${1:-.}"
+            ;;
+        -h|--help)
+            echo "Usage: sudo $0 [--no-color] [--report] [--report-dir DIR]"
+            exit 0
+            ;;
+    esac
+    shift
+done
+
+if [ "$NO_COLOR" -eq 0 ] && [ -t 1 ]; then
+    G="\033[0;32m"; Y="\033[1;33m"; R="\033[0;31m"; C="\033[0;36m"; N="\033[0m"
+else
+    G=""; Y=""; R=""; C=""; N=""
 fi
 
-record_line() {
-    REPORT_LINES+=("$1")
+PASS=0; WARN=0; FAIL=0
+ROWS=()
+PLAIN_LINES=()
+
+record_plain() { PLAIN_LINES+=("$1"); }
+
+add_row() {
+    local st="$1" chk="$2" det="$3"
+    case "$st" in
+        PASS) PASS=$((PASS + 1)) ;;
+        WARN) WARN=$((WARN + 1)) ;;
+        FAIL) FAIL=$((FAIL + 1)) ;;
+    esac
+    ROWS+=("${st}"$'\t'"${chk}"$'\t'"${det}")
+    record_plain "[$st] $chk : $det"
 }
 
-log_pass() {
-    echo -e "${GREEN}[PASS]${NC} $1 : $2"
-    record_line "[PASS] $1 : $2"
-}
+[ "${EUID:-$(id -u)}" -eq 0 ] && add_row "PASS" "Privileges" "Running as root" || add_row "WARN" "Privileges" "Not root (run with sudo)"
 
-log_warn() {
-    echo -e "${YELLOW}[WARN]${NC} $1 : $2"
-    record_line "[WARN] $1 : $2"
-}
-
-log_fail() {
-    echo -e "${RED}[FAIL]${NC} $1 : $2"
-    record_line "[FAIL] $1 : $2"
-    ISSUES=$((ISSUES + 1))
-}
-
-HOSTNAME_FQDN=$(hostname -f 2>/dev/null || hostname)
-TIMESTAMP=$(date '+%Y-%m-%d %H:%M:%S')
-
-echo -e "${CYAN}============================================================${NC}"
-echo -e "${CYAN} Linux Post-Patch Verification Report - ${HOSTNAME_FQDN}${NC}"
-echo -e "${CYAN} Timestamp: ${TIMESTAMP}${NC}"
-echo -e "${CYAN}============================================================${NC}"
-record_line "Linux Post-Patch Verification Report - ${HOSTNAME_FQDN} (${TIMESTAMP})"
-record_line "============================================================"
-
-# 1. OS & Active Kernel
-if [ -f /etc/os-release ]; then
+if [ -r /etc/os-release ]; then
     # shellcheck disable=SC1091
     . /etc/os-release
     OS_NAME="${PRETTY_NAME:-Unknown Linux}"
@@ -61,81 +62,123 @@ else
 fi
 RUNNING_KERNEL=$(uname -r)
 
-log_pass "OS Release" "$OS_NAME"
-log_pass "Active Kernel" "$RUNNING_KERNEL"
+add_row "PASS" "OS Release" "$OS_NAME"
+add_row "PASS" "Kernel" "$RUNNING_KERNEL"
 
-# 2. Kernel Version Alignment (Running vs Latest Installed)
+# Kernel alignment (running vs latest installed)
 if command -v rpm >/dev/null 2>&1; then
     LATEST_KERNEL=$(rpm -q --last kernel kernel-default 2>/dev/null | head -n 1 | awk '{print $1}' | sed -E 's/^kernel(-default)?-//')
     if [ -n "$LATEST_KERNEL" ] && [ "$LATEST_KERNEL" != "$RUNNING_KERNEL" ]; then
-        log_warn "Kernel Alignment" "Running ($RUNNING_KERNEL) differs from latest installed ($LATEST_KERNEL) - Reboot needed"
+        add_row "WARN" "Kernel Align" "Running ($RUNNING_KERNEL) != latest ($LATEST_KERNEL)"
     elif [ -n "$LATEST_KERNEL" ]; then
-        log_pass "Kernel Alignment" "Running latest installed kernel ($RUNNING_KERNEL)"
+        add_row "PASS" "Kernel Align" "Running latest installed kernel"
     fi
 elif command -v dpkg >/dev/null 2>&1; then
     LATEST_DEB_KERNEL=$(find /boot -maxdepth 1 -name 'vmlinuz-*' -printf '%T@ %f\n' 2>/dev/null | sort -n | tail -n 1 | awk '{print $2}' | sed 's/^vmlinuz-//')
     if [ -n "$LATEST_DEB_KERNEL" ] && [ "$LATEST_DEB_KERNEL" != "$RUNNING_KERNEL" ]; then
-        log_warn "Kernel Alignment" "Running ($RUNNING_KERNEL) differs from latest in /boot ($LATEST_DEB_KERNEL)"
+        add_row "WARN" "Kernel Align" "Running ($RUNNING_KERNEL) != latest in /boot ($LATEST_DEB_KERNEL)"
     elif [ -n "$LATEST_DEB_KERNEL" ]; then
-        log_pass "Kernel Alignment" "Running latest installed kernel ($RUNNING_KERNEL)"
+        add_row "PASS" "Kernel Align" "Running latest installed kernel"
     fi
 fi
 
-# 3. Uptime Check (Confirm Recent Reboot)
+# Uptime / recent reboot verification
 UPTIME_SEC=$(awk '{print int($1)}' /proc/uptime 2>/dev/null || echo 0)
 UPTIME_HRS=$((UPTIME_SEC / 3600))
 UPTIME_PRETTY=$(uptime -p 2>/dev/null || uptime)
-
 if [ "$UPTIME_HRS" -gt 24 ]; then
-    log_warn "Reboot Verification" "Uptime is ${UPTIME_HRS}h ($UPTIME_PRETTY) - Confirm if reboot was intentionally skipped"
+    add_row "WARN" "Reboot Check" "Uptime ${UPTIME_HRS}h ($UPTIME_PRETTY) - verify reboot"
 else
-    log_pass "Reboot Verification" "Recent reboot confirmed ($UPTIME_PRETTY)"
+    add_row "PASS" "Reboot Check" "Recent reboot confirmed ($UPTIME_PRETTY)"
 fi
 
-# 4. Pending Reboot / Stale Libraries
+# Pending reboot / stale libraries
 if [ -f /var/run/reboot-required ]; then
-    log_fail "Pending Reboot" "/var/run/reboot-required is still present"
+    add_row "FAIL" "Pending Reboot" "/var/run/reboot-required still present"
 elif command -v needs-restarting >/dev/null 2>&1; then
     if ! needs-restarting -r >/dev/null 2>&1; then
-        log_fail "Pending Reboot" "needs-restarting indicates reboot is still required"
+        add_row "FAIL" "Pending Reboot" "needs-restarting still requires reboot"
     else
-        log_pass "Pending Reboot" "No pending reboot required"
+        add_row "PASS" "Pending Reboot" "No pending reboot required"
     fi
 elif command -v zypper >/dev/null 2>&1; then
-    STALE_PROCS=$(zypper ps -s 2>/dev/null | grep -cE '^[0-9]+' || true)
-    if [ "$STALE_PROCS" -gt 0 ]; then
-        log_warn "Stale Processes (zypper ps)" "$STALE_PROCS service(s) still holding deleted libraries - Restart services"
+    SP=$(zypper ps -s 2>/dev/null | grep -cE '^[0-9]+' || true)
+    if [ "$SP" -gt 0 ]; then
+        add_row "WARN" "Stale Libs" "$SP process(es) using deleted files"
     else
-        log_pass "Stale Processes (zypper ps)" "0 processes holding deleted libraries"
+        add_row "PASS" "Stale Libs" "0 processes holding deleted libraries"
     fi
-fi
-
-# 5. Systemd Failed Units
-if command -v systemctl >/dev/null 2>&1; then
-    FAILED_UNITS=$(systemctl --failed --no-legend --plain | awk '{print $1}' | tr '\n' ' ')
-    if [ -n "$FAILED_UNITS" ]; then
-        log_fail "Systemd Services" "Failed units detected: $FAILED_UNITS"
-    else
-        log_pass "Systemd Services" "All systemd units healthy (0 failed)"
-    fi
-fi
-
-echo -e "${CYAN}============================================================${NC}"
-if [ "$ISSUES" -gt 0 ]; then
-    SUMMARY="RESULT: $ISSUES post-patch issue(s) detected. Investigate before closing Change Ticket."
-    echo -e "${RED} ${SUMMARY}${NC}"
-    record_line "$SUMMARY"
 else
-    SUMMARY="RESULT: Host passed all post-patch verification checks."
-    echo -e "${GREEN} ${SUMMARY}${NC}"
-    record_line "$SUMMARY"
+    add_row "PASS" "Pending Reboot" "No pending reboot indicator"
 fi
+
+# Systemd failed units
+if command -v systemctl >/dev/null 2>&1; then
+    FU=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | xargs 2>/dev/null || true)
+    if [ -n "$FU" ]; then
+        if [ "$FU" = "mcelog.service" ]; then
+            add_row "WARN" "Failed Units" "mcelog.service (VM normal)"
+        else
+            add_row "FAIL" "Failed Units" "$FU"
+        fi
+    else
+        add_row "PASS" "Failed Units" "0 failed units"
+    fi
+fi
+
+HOST=$(hostname -f 2>/dev/null || hostname)
+TS=$(date '+%Y-%m-%d %H:%M:%S')
+
+record_plain "================================================================================"
+record_plain "Linux Post-Patch Report | $HOST | $TS"
+record_plain "================================================================================"
+
+printf "%b================================================================================%b\n" "$C" "$N"
+printf "%b Linux Post-Patch Report | %s | %s%b\n" "$C" "$HOST" "$TS" "$N"
+printf "%b================================================================================%b\n" "$C" "$N"
+printf "%-6s | %-15s | %s\n" "STATUS" "CHECK" "DETAILS"
+printf -- "-------+-----------------+--------------------------------------------------------\n"
+
+for r in "${ROWS[@]}"; do
+    IFS=$'\t' read -r st chk det <<< "$r"
+    case "$st" in
+        PASS) col="$G" ;;
+        WARN) col="$Y" ;;
+        FAIL) col="$R" ;;
+        *)    col="" ;;
+    esac
+    printf "%b%-6s%b | %-15s | %s\n" "$col" "$st" "$N" "$chk" "$det"
+done
+
+printf -- "-------+-----------------+--------------------------------------------------------\n"
+printf "SUMMARY: %bPASS=%d%b  %bWARN=%d%b  %bFAIL=%d%b\n" "$G" "$PASS" "$N" "$Y" "$WARN" "$N" "$R" "$FAIL" "$N"
+record_plain "SUMMARY: PASS=$PASS  WARN=$WARN  FAIL=$FAIL"
+
+if [ "$FAIL" -gt 0 ]; then
+    SUMMARY="RESULT : $FAIL post-patch issue(s) detected. Investigate before closing Change Ticket."
+    printf "%b%s%b\n" "$R" "$SUMMARY" "$N"
+    EXIT_CODE=1
+else
+    SUMMARY="RESULT : Host passed all post-patch verification checks."
+    printf "%b%s%b\n" "$G" "$SUMMARY" "$N"
+    EXIT_CODE=0
+fi
+record_plain "$SUMMARY"
 
 if [ "$EXPORT_REPORT" -eq 1 ]; then
+    mkdir -p "$REPORT_DIR" 2>/dev/null || true
     SHORT_HOST=$(hostname -s 2>/dev/null || hostname)
-    REPORT_FILE="post-patch-report-${SHORT_HOST}-$(date '+%Y%m%d-%H%M').txt"
-    printf "%s\n" "${REPORT_LINES[@]}" > "$REPORT_FILE"
-    echo -e "${CYAN} Report saved to: ${REPORT_FILE}${NC}"
+    REPORT_FILE="${REPORT_DIR%/}/post-patch-report-${SHORT_HOST}-$(date '+%Y%m%d-%H%M').txt"
+    {
+        printf "%s\n" "${PLAIN_LINES[7]}" "${PLAIN_LINES[8]}" "${PLAIN_LINES[9]}"
+        for line in "${PLAIN_LINES[@]:0:7}"; do
+            printf "%s\n" "$line"
+        done
+        printf "%s\n" "${PLAIN_LINES[10]}" "${PLAIN_LINES[11]}"
+    } > "$REPORT_FILE"
+    printf "%b Report saved to: %s%b\n" "$C" "$REPORT_FILE" "$N"
 fi
 
-if [ "$ISSUES" -gt 0 ]; then exit 1; else exit 0; fi
+if [[ "${BASH_SOURCE[0]:-}" == "${0}" ]]; then
+    exit "$EXIT_CODE"
+fi

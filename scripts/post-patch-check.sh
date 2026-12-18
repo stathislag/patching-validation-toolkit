@@ -51,7 +51,12 @@ add_row() {
     record_plain "[$st] $chk : $det"
 }
 
-[ "${EUID:-$(id -u)}" -eq 0 ] && add_row "PASS" "Privileges" "Running as root" || add_row "WARN" "Privileges" "Not root (run with sudo)"
+if [ "${EUID:-$(id -u)}" -eq 0 ]; then
+    add_row "PASS" "Privileges" "Running as root"
+else
+    add_row "WARN" "Privileges" "Not root (run with sudo)"
+fi
+
 
 if [ -r /etc/os-release ]; then
     # shellcheck disable=SC1091

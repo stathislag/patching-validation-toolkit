@@ -11,7 +11,20 @@ NO_COLOR=0
 for arg in "$@"; do
     case "$arg" in
         --no-color) NO_COLOR=1 ;;
-        -h|--help) echo "Usage: sudo $0 [--no-color]"; exit 0 ;;
+        -h|--help)
+            echo "Usage: sudo $0 [--no-color]"
+            if [[ "${BASH_SOURCE[0]:-}" == "${0}" ]]; then
+                exit 0
+            fi
+            return 0 2>/dev/null || true
+            ;;
+        *)
+            echo "Unknown option: $arg" >&2
+            if [[ "${BASH_SOURCE[0]:-}" == "${0}" ]]; then
+                exit 2
+            fi
+            return 2 2>/dev/null || true
+            ;;
     esac
 done
 
@@ -43,7 +56,11 @@ mb_human() {
     fi
 }
 
-[ "${EUID:-$(id -u)}" -eq 0 ] && add_row "PASS" "Privileges" "Running as root" || add_row "WARN" "Privileges" "Not root (run with sudo)"
+if [ "${EUID:-$(id -u)}" -eq 0 ]; then
+    add_row "PASS" "Privileges" "Running as root"
+else
+    add_row "WARN" "Privileges" "Not root (run with sudo)"
+fi
 
 if [ -r /etc/os-release ]; then
     # shellcheck disable=SC1091
@@ -62,7 +79,11 @@ if [ -r /proc/meminfo ]; then
     if [ -n "${MT:-}" ] && [ -n "${MA:-}" ] && [ "$MT" -gt 0 ]; then
         PCT=$((MA * 100 / MT))
         MSG="$(mb_human $((MA / 1024))) free / $(mb_human $((MT / 1024))) (${PCT}%)"
-        [ "$PCT" -lt 10 ] && add_row "WARN" "Memory" "$MSG" || add_row "PASS" "Memory" "$MSG"
+        if [ "$PCT" -lt 10 ]; then
+            add_row "WARN" "Memory" "$MSG"
+        else
+            add_row "PASS" "Memory" "$MSG"
+        fi
     fi
 fi
 
@@ -117,30 +138,52 @@ if command -v fuser >/dev/null 2>&1; then
         fi
     done
 fi
-[ "$LOCK_FOUND" -eq 0 ] && add_row "PASS" "Pkg Locks" "No active locks"
+if [ "$LOCK_FOUND" -eq 0 ]; then
+    add_row "PASS" "Pkg Locks" "No active locks"
+fi
 
 if [ -f /var/run/reboot-required ]; then
     add_row "WARN" "Reboot" "/var/run/reboot-required present"
 elif command -v needs-restarting >/dev/null 2>&1; then
-    needs-restarting -r >/dev/null 2>&1 && add_row "PASS" "Reboot" "Not required" || add_row "WARN" "Reboot" "needs-restarting requests reboot"
+    if needs-restarting -r >/dev/null 2>&1; then
+        add_row "PASS" "Reboot" "Not required"
+    else
+        add_row "WARN" "Reboot" "needs-restarting requests reboot"
+    fi
 elif command -v zypper >/dev/null 2>&1; then
     SP=$(zypper ps -s 2>/dev/null | grep -cE '^[0-9]+' || true)
-    [ "$SP" -gt 0 ] && add_row "WARN" "Reboot" "$SP stale process(es)" || add_row "PASS" "Reboot" "No stale processes"
+    if [ "$SP" -gt 0 ]; then
+        add_row "WARN" "Reboot" "$SP stale process(es)"
+    else
+        add_row "PASS" "Reboot" "No stale processes"
+    fi
 else
     add_row "PASS" "Reboot" "No pending indicator"
 fi
 
 if command -v timedatectl >/dev/null 2>&1; then
     NTP=$(timedatectl show -p NTPSynchronized --value 2>/dev/null || true)
-    [ "$NTP" = "yes" ] && add_row "PASS" "NTP Sync" "Synchronized" || add_row "WARN" "NTP Sync" "Not synchronized"
+    if [ "$NTP" = "yes" ]; then
+        add_row "PASS" "NTP Sync" "Synchronized"
+    else
+        add_row "WARN" "NTP Sync" "Not synchronized"
+    fi
 elif command -v chronyc >/dev/null 2>&1; then
-    chronyc tracking 2>/dev/null | grep -qi "Leap status.*Normal" && add_row "PASS" "NTP Sync" "Synchronized (chronyc)" || add_row "WARN" "NTP Sync" "Check chronyc"
+    if chronyc tracking 2>/dev/null | grep -qi "Leap status.*Normal"; then
+        add_row "PASS" "NTP Sync" "Synchronized (chronyc)"
+    else
+        add_row "WARN" "NTP Sync" "Check chronyc"
+    fi
 fi
 
 if command -v systemctl >/dev/null 2>&1; then
     FU=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | xargs 2>/dev/null || true)
     if [ -n "$FU" ]; then
-        [ "$FU" = "mcelog.service" ] && add_row "WARN" "Failed Units" "mcelog.service (VM normal)" || add_row "WARN" "Failed Units" "$FU"
+        if [ "$FU" = "mcelog.service" ]; then
+            add_row "WARN" "Failed Units" "mcelog.service (VM normal)"
+        else
+            add_row "WARN" "Failed Units" "$FU"
+        fi
     else
         add_row "PASS" "Failed Units" "0 failed"
     fi

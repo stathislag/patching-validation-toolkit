@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # Your own servers and results never go in the repository
 ansible/inventory*
 !ansible/inventory.example.ini

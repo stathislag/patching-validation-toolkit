@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # Runs both Windows scripts on a real Windows Server. Used by GitHub Actions.
 # It stops the Print Spooler for a moment, so do not run it on a real server.
 $ErrorActionPreference = 'Stop'

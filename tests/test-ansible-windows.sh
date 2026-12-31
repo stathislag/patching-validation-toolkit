@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
 # Runs the playbooks from WSL over WinRM against the Windows host. Used by GitHub Actions.
 # Needs TEST_USER and TEST_PASSWORD, a local administrator made for this test.
 set -u

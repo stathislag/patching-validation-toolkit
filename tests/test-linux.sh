@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
 # Runs both Linux scripts on a real systemd host. Used by GitHub Actions.
 # It creates and removes two small test services, so do not run it on a real server.
 set -u

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
 # Checks that both Linux scripts run without errors on a distribution.
 # There is no systemd here, so services are tested in test-linux.sh instead.
 set -u

@@ -72,6 +72,8 @@ The full output of each server is in `reports/pre-check` and `reports/post-check
 
 The baseline is saved on each server, not on your computer. A second pre-check within 24 hours keeps the first one. To replace it on purpose, add `-e new_baseline=true`.
 
+The next run replaces the reports. Copy them to the change ticket first, if you need to keep them.
+
 ## Known issues
 
 | Problem | What to do |

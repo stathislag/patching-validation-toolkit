@@ -329,6 +329,15 @@ Every change runs the scripts on GitHub: Windows Server 2022 and 2025 (PowerShel
 
 > **House rule:** Plan. Snapshot. Validate. Patch. Verify. And never patch production on a Friday.
 
+## Repository layout
+
+| Folder | What is in it |
+| :--- | :--- |
+| [`scripts`](scripts) | The four check scripts. They work on their own |
+| [`ansible`](ansible) | Playbooks that run the scripts on many servers |
+| [`tests`](tests) | Tests that GitHub runs on every change |
+| [`docs/images`](docs/images) | Sample output used in this guide |
+
 ## License
 
 [MIT](LICENSE)

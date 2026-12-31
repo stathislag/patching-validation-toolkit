@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
 # Runs the playbooks over real SSH against this host. Used by GitHub Actions.
 # It adds an SSH key and a small test service, so do not run it on a real server.
 set -u

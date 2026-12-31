@@ -2,6 +2,11 @@
 
 These playbooks run the scripts from [`../scripts`](../scripts) on every server in your list and show one summary. They only check. They do not install patches or reboot.
 
+> [!WARNING]
+> **Use at your own risk.** The author is not responsible for any damage, downtime or data loss. Provided "as is", without warranty of any kind. See [LICENSE](../LICENSE).
+>
+> Run it only on servers you are allowed to manage, and test on non-production servers first.
+
 ## 1. Install Ansible
 
 Ansible runs on Linux. On a Windows computer, use WSL.

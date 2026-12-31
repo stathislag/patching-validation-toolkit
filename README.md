@@ -16,6 +16,11 @@ Every check can be done in two ways:
 1. Pre-check  →  2. Protect  →  3. Patch  →  4. Reboot & verify  →  5. Close or roll back
 ```
 
+> [!WARNING]
+> **Use at your own risk.** The author is not responsible for any damage, downtime or data loss caused by the scripts, the playbooks or the commands in this guide. Everything is provided "as is", without warranty of any kind. See [LICENSE](LICENSE).
+>
+> Test on a non-production server first, have a working backup, and follow your company's change process. Some commands here, such as the rollback steps, change the server.
+
 ## Contents
 
 - [Quick start](#quick-start)

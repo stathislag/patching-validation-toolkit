@@ -1,205 +1,296 @@
-# 🛠️ Enterprise Patching Runbook & Validation Toolkit (Windows & Linux)
+# Server Patching SOP & Validation Toolkit
 
 [![Script Linting & Validation](https://github.com/stathislag/patching-validation-toolkit/actions/workflows/lint.yml/badge.svg)](https://github.com/stathislag/patching-validation-toolkit/actions/workflows/lint.yml)
-![Platform](https://img.shields.io/badge/Platform-Windows%20Server%20%7C%20Enterprise%20Linux-0078D6?style=flat-square)
-![Automation](https://img.shields.io/badge/Scripts-PowerShell%20%7C%20Bash-2EA44F?style=flat-square)
+![Platform](https://img.shields.io/badge/Platform-Windows%20Server%20%7C%20Linux-0078D6?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square)
 
-An operational runbook and lightweight **Pre-Flight & Post-Patch Validation Toolkit** for **Windows Server** and **Enterprise Linux** (SLES/openSUSE, RHEL, Oracle Linux, AlmaLinux, Ubuntu/Debian). Built for systems engineers handling **out-of-band critical CVEs**, standalone hosts, or troubleshooting failed jobs from central patch management platforms (WSUS, Tanium, SUSE Manager, Satellite).
+A step-by-step procedure for patching **Windows Server** and **Linux** (SLES, RHEL, Oracle Linux, AlmaLinux, Ubuntu, Debian). It is made for emergency patches, standalone servers, and servers where the central tool (Tanium, WSUS, SUSE Manager, Satellite) failed.
 
----
+Every check can be done in two ways:
 
-## 📑 Table of Contents
-1. [Operational Mindset & Lifecycle](#-operational-mindset--lifecycle)
-2. [End-to-End Patching Workflow (SOP)](#-end-to-end-patching-workflow-sop)
-3. [Cross-Platform Command Matrix](#-cross-platform-command-matrix)
-4. [Windows Server Patching Playbook](#-windows-server-patching-playbook)
-5. [Enterprise Linux Patching Playbook](#-enterprise-linux-patching-playbook)
-6. [Validation Scripts (Pre-Flight & Post-Patch)](#-validation-scripts-pre-flight--post-patch)
-7. [Example Console Output](#-example-console-output)
-8. [Troubleshooting & Recovery Matrix](#-troubleshooting--recovery-matrix)
-9. [KPIs & Golden Rules](#-kpis--golden-rules)
-
----
-
-## 🔁 Operational Mindset & Lifecycle
-
-Even in automated enterprise environments, CLI mastery is critical when emergency zero-day patches drop or central agents stall. **Verified backups, VM snapshots, and logs are non-negotiable.**
-
-* **Mainstream Support:** Feature updates, bug fixes, and security patches.
-* **Extended Support:** Security patches only; plan OS upgrades before expiration.
-* **End-of-Life (EOL):** No vendor patches; requires Extended Security Updates (ESU) or migration.
-* **Lifecycle Reference:** [endoflife.date](https://endoflife.date)
-
-### Critical Patch Prioritization
-Treat updates as **Out-of-Band / Emergency** when they:
-* Address actively exploited **zero-days** or vulnerabilities with **CVSS ≥ 7.0**.
-* Mitigate **Remote Code Execution (RCE)** vectors.
-* Patch **kernel** or **local privilege escalation** flaws.
-
----
-
-## 🔄 End-to-End Patching Workflow (SOP)
+- 🖐️ **Manual:** run the commands yourself and compare with the expected result.
+- ⚡ **Script:** run one read-only script that does most of the checks for you.
 
 ```text
-[1. Pre-Flight] ──▶ [2. Protect] ──▶ [3. Execute] ──▶ [4. Verify] ──▶ [5. Sign-Off]
- Disk / Uptime      VM Snapshot /    Install KBs /    Reboot / Logs    Export Report
- Pending Reboot     Backup Check     Packages         Service Health   & Close Ticket
+1. Pre-check  →  2. Protect  →  3. Patch  →  4. Reboot & verify  →  5. Close or roll back
 ```
 
-1. **Pre-Flight Check:** Run `Invoke-PrePatchCheck.ps1` or `pre-patch-check.sh` to verify disk space (`/boot` and `C:\`), pending reboots, and baseline service health.
-2. **Protection:** Confirm a recent, verified backup (e.g., Commvault) and take a hypervisor snapshot (VMware/Hyper-V) before touching production workloads.
-3. **Execution:** Deploy updates in rings (Dev/Test → Staging → Production).
-4. **Post-Patch Verification:** Reboot if required, run `Invoke-PostPatchCheck.ps1` or `post-patch-check.sh`, inspect stale libraries (`zypper ps -s`), and validate application endpoints.
-5. **Sign-Off / Rollback:** Attach the exported post-patch report to the Change Ticket, or trigger rollback within the maintenance window if validation fails.
+## Contents
+
+- [Quick start](#quick-start)
+- [Step 1: Pre-check](#step-1-pre-check)
+- [Step 2: Protect](#step-2-protect)
+- [Step 3: Patch](#step-3-patch)
+- [Step 4: Reboot and verify](#step-4-reboot-and-verify)
+- [Step 5: Close or roll back](#step-5-close-or-roll-back)
+- [Script reference](#script-reference)
+- [Troubleshooting](#troubleshooting)
+- [Planning notes](#planning-notes)
 
 ---
 
-## ⚡ Cross-Platform Command Matrix
+## Quick start
 
-| Action | Windows (PowerShell / CMD) | Debian / Ubuntu | RHEL / Oracle / Alma | SUSE (SLES / openSUSE) |
-| :--- | :--- | :--- | :--- | :--- |
-| **Refresh & List** | `Get-WindowsUpdate` | `apt update && apt list --upgradable` | `dnf check-update` | `zypper refresh && zypper lu` |
-| **Install Updates** | `Install-WindowsUpdate -AcceptAll` | `apt upgrade -y` | `dnf update -y` | `zypper update -y` |
-| **Hold / Lock Pkg** | Hide via `PSWindowsUpdate` | `apt-mark hold <pkg>` | `dnf versionlock add <pkg>` | `zypper al <pkg>` |
-| **Patch History** | `Get-HotFix` | `/var/log/apt/history.log` | `dnf history` | `/var/log/zypp/history` |
-| **Rollback** | `wusa /uninstall /kb:XXXXXXX` | `apt install <pkg>=<ver>` | `dnf history undo <ID>` | `zypper in --oldpackage <pkg>` |
-| **Reboot / Restart Check** | CBS / WindowsUpdate Registry | `/var/run/reboot-required` | `needs-restarting -r` | `zypper ps -s` |
-
----
-
-## 🔷 Windows Server Patching Playbook
-
-### 1. Discovery & Status
-```powershell
-Get-HotFix                                      # List installed KBs
-systeminfo | findstr /B /C:"OS Name" /C:"OS Version"
-sconfig                                         # Interactive configuration for Server Core
-Get-WindowsUpdateLog                            # Merge ETL traces into readable WindowsUpdate.log
-```
-
-### 2. Installation
-```powershell
-# Using PSWindowsUpdate module
-Get-WindowsUpdate -MicrosoftUpdate
-Install-WindowsUpdate -MicrosoftUpdate -AcceptAll -AutoReboot
-
-# Trigger native Windows Update scan (Server 2016+)
-usoclient StartScan
-```
-```cmd
-:: Offline / standalone .msu installation
-wusa.exe C:\Temp\KB5034122.msu /quiet /norestart
-```
-
-### 3. Verification & Rollback
-* **Logs:** `Event Viewer > Windows Logs > Setup` and `C:\Windows\Logs\CBS\CBS.log`
-* **Rollback:**
-```cmd
-wusa.exe /uninstall /kb:5034122 /quiet /norestart
-```
-
----
-
-## 🐧 Enterprise Linux Patching Playbook
-
-### Ubuntu / Debian
 ```bash
-sudo apt update && sudo apt list --upgradable
-sudo apt upgrade -y
-sudo apt-mark hold <package>                     # Pin critical package version
+git clone https://github.com/stathislag/patching-validation-toolkit.git
+cd patching-validation-toolkit
 ```
 
-### RHEL / Oracle Linux / AlmaLinux
-```bash
-sudo dnf check-update
-sudo dnf update -y
-sudo dnf history                                # Review transaction IDs
-sudo dnf history undo <ID>                      # Rollback specific transaction
-```
+| | Before patching | After the reboot |
+| :--- | :--- | :--- |
+| **Windows** (PowerShell as Administrator) | `.\scripts\Invoke-PrePatchCheck.ps1` | `.\scripts\Invoke-PostPatchCheck.ps1 -ExportReport` |
+| **Linux** | `sudo ./scripts/pre-patch-check.sh` | `sudo ./scripts/post-patch-check.sh --report` |
 
-### SUSE Linux Enterprise (SLES / openSUSE)
-```bash
-sudo zypper refresh
-sudo zypper update -y
-sudo zypper al <package>                        # Lock package
-sudo zypper ps -s                               # Identify processes holding deleted libraries
-```
+The scripts only check the server. They do not install patches, restart services or reboot. Try them on a test server first.
 
 ---
 
-## 🧪 Validation Scripts (Pre-Flight & Post-Patch)
+## Step 1: Pre-check
 
-All validation scripts in `/scripts` are **read-only** by default and return standard exit codes (`0` = Passed, `1` = Blocking issues detected) for easy integration into maintenance workflows.
+**Goal:** make sure the server is healthy before you change anything. Write down what is already broken, so you do not blame the patch for it later.
 
-### Windows Server (PowerShell)
+### 🖐️ Manual: Windows
+
+| Check | Command | Expected | If not |
+| :--- | :--- | :--- | :--- |
+| Build and last boot | `Get-CimInstance Win32_OperatingSystem \| Select-Object Caption, BuildNumber, LastBootUpTime` | Up for less than 60 days | Plan a reboot before patching |
+| Disk space | `Get-Volume -DriveLetter C` | 15 GB free or more | Below 5 GB: stop and clean up |
+| Pending reboot (CBS) | `Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending'` | `False` | Reboot first |
+| Pending reboot (Windows Update) | `Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired'` | `False` | Reboot first |
+| Running installers | `Get-Process TiWorker, wusa, dism -ErrorAction SilentlyContinue` | No output | Wait until they finish |
+| Update services | `Get-Service wuauserv, bits, cryptsvc, TrustedInstaller \| Select-Object Name, Status, StartType` | None is `Disabled` (stopped is fine) | Enable the service |
+| Stopped services | `Get-CimInstance Win32_Service -Filter "StartMode='Auto' AND State<>'Running'"` | Nothing important | Write them down for step 4 |
+| Time sync | `w32tm /query /source` | A domain controller or NTP server | Fix time sync |
+| Cluster | `Get-Service ClusSvc -ErrorAction SilentlyContinue` | No output, or not running | Drain it: `Suspend-ClusterNode -Drain` |
+| Last updates | `Get-HotFix \| Sort-Object InstalledOn -Descending \| Select-Object -First 5` | Updated in the last 45 days | Check why it missed a cycle |
+
+### 🖐️ Manual: Linux
+
+| Check | Command | Expected | If not |
+| :--- | :--- | :--- | :--- |
+| Kernel and uptime | `uname -r; uptime` | Write them down for step 4 | |
+| Disk space | `df -h / /boot /var` | `/` 5 GB, `/boot` 300 MB, `/var` 3 GB free or more | Below 2 GB, 150 MB or 1 GB: stop and clean up |
+| Memory | `free -h` | 10% available or more | Find what uses it |
+| Package manager in use | `ps -C zypper,dnf,yum,apt,dpkg` | No processes listed | Wait until it finishes |
+| Pending reboot (SUSE) | `sudo zypper needs-rebooting` | No reboot needed | Reboot first |
+| Pending reboot (RHEL family) | `sudo needs-restarting -r` | No reboot needed | Reboot first |
+| Pending reboot (Debian/Ubuntu) | `ls /run/reboot-required` | File not found | Reboot first |
+| Failed services | `systemctl --failed` | 0 units | Write them down for step 4 |
+| Time sync | `timedatectl` | `System clock synchronized: yes` | Fix time sync |
+| Repositories (not in the script) | `sudo zypper refresh`, `sudo dnf makecache` or `sudo apt update` | No errors | Fix the repository or proxy |
+
+### ⚡ With the script
+
+**Windows**
+
 ```powershell
-# Before maintenance window
-.\scripts\Invoke-PrePatchCheck.ps1 -MinFreeSpaceGB 15
+.\scripts\Invoke-PrePatchCheck.ps1
+```
 
-# After maintenance window & reboot (exports evidence file for Change Ticket)
+<img src="docs/images/windows-pre-check.svg" width="720" alt="Sample output of the Windows pre-patch check, with one warning for a waiting file rename">
+
+**Linux**
+
+```bash
+sudo ./scripts/pre-patch-check.sh
+```
+
+<img src="docs/images/linux-pre-check.svg" width="720" alt="Sample output of the Linux pre-patch check, with one warning for a service that has already failed">
+
+*The images in this guide show sample data.*
+
+> **Go or no-go:** any `FAIL` means stop and fix it first. Read every `WARN` and decide. If all is `PASS`, continue.
+
+---
+
+## Step 2: Protect
+
+**Goal:** have a way back before you touch the server. The scripts do not check this step.
+
+- [ ] The last backup finished without errors, and you know how to restore it.
+- [ ] Databases (SQL Server, SAP HANA, Oracle) have their own database backup. A VM snapshot does not replace it.
+- [ ] A VM snapshot is taken, if this server type allows it.
+- [ ] On SLES with Btrfs, `sudo snapper list` shows recent snapshots.
+- [ ] The change is approved, and the application owner knows the time window.
+- [ ] You have console access, in case the server does not come back on the network.
+
+---
+
+## Step 3: Patch
+
+**Goal:** install the updates and keep control of the reboot. Go in rings: **Test → Staging → Production**.
+
+### Windows
+
+```powershell
+# One time only: install the module from the PowerShell Gallery
+Install-Module PSWindowsUpdate -Scope AllUsers
+
+Get-WindowsUpdate                                    # See what will be installed
+Install-WindowsUpdate -AcceptAll -IgnoreReboot       # Install now, reboot in step 4
+```
+
+For a single update downloaded from the Microsoft Update Catalog:
+
+```powershell
+wusa.exe C:\Temp\<update>.msu /quiet /norestart
+```
+
+### Linux
+
+| | See what is available | Install |
+| :--- | :--- | :--- |
+| **SLES** | `sudo zypper list-patches` | `sudo zypper patch` |
+| **openSUSE Leap** | `sudo zypper list-updates` | `sudo zypper update` |
+| **RHEL / Oracle / Alma** | `sudo dnf check-update` | `sudo dnf update` |
+| **Debian / Ubuntu** | `sudo apt update && apt list --upgradable` | `sudo apt upgrade` |
+
+If `zypper patch` updates zypper itself, it asks you to run it again. Do that before the reboot.
+
+To keep a package at its current version:
+
+| SUSE | RHEL family (needs the versionlock plugin) | Debian / Ubuntu |
+| :--- | :--- | :--- |
+| `sudo zypper addlock <pkg>` | `sudo dnf versionlock add <pkg>` | `sudo apt-mark hold <pkg>` |
+
+---
+
+## Step 4: Reboot and verify
+
+**Goal:** prove that the patch is installed and the server works.
+
+```powershell
+Restart-Computer          # Windows
+```
+
+```bash
+sudo systemctl reboot     # Linux
+```
+
+### 🖐️ Manual: Windows
+
+| Check | Command | Expected | If not |
+| :--- | :--- | :--- | :--- |
+| Reboot happened | `(Get-CimInstance Win32_OperatingSystem).LastBootUpTime` | Time of your reboot | Reboot again |
+| Pending reboot | The two `Test-Path` commands from step 1 | `False` | Reboot again |
+| New updates | `Get-HotFix \| Sort-Object InstalledOn -Descending \| Select-Object -First 5` | Today's KBs | Look for failed updates |
+| Failed updates | `Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-WindowsUpdateClient'; Id=20; StartTime=(Get-Date).AddDays(-1)}` | "No events were found" | See [Troubleshooting](#troubleshooting) |
+| Unexpected shutdowns | `Get-WinEvent -FilterHashtable @{LogName='System'; Id=41,6008; StartTime=(Get-Date).AddDays(-1)}` | "No events were found" | Check the System log for a crash |
+| Stopped services | `Get-CimInstance Win32_Service -Filter "StartMode='Auto' AND State<>'Running'"` | Same as step 1 | Start the service and check its log |
+| Disk space | `Get-Volume -DriveLetter C` | 15 GB free or more | Clean up |
+
+### 🖐️ Manual: Linux
+
+| Check | Command | Expected | If not |
+| :--- | :--- | :--- | :--- |
+| Reboot happened | `uptime` | A few minutes | Reboot again |
+| New kernel is running | `uname -r; ls /boot/vmlinuz-*` | Running the newest one | Check the GRUB default entry |
+| Pending reboot | The command from step 1 | No reboot needed | Reboot again |
+| Old libraries in use (SUSE) | `sudo zypper ps -s` | No processes | Restart the listed services |
+| Failed services | `systemctl --failed` | Same as step 1 | `journalctl -u <service> -b` |
+| Boot errors (not in the script) | `sudo journalctl -p err -b` | Nothing new | Investigate before closing |
+
+### ⚡ With the script
+
+**Windows** (saves a report for the change ticket)
+
+```powershell
 .\scripts\Invoke-PostPatchCheck.ps1 -ExportReport
 ```
 
-### Enterprise Linux (Bash)
+<img src="docs/images/windows-post-check.svg" width="720" alt="Sample output of the Windows post-patch check, with every check passed">
+
+**Linux** (saves a report for the change ticket)
+
 ```bash
-chmod +x scripts/*.sh
-
-# Before maintenance window
-sudo ./scripts/pre-patch-check.sh
-
-# After maintenance window & reboot (exports evidence file for Change Ticket)
 sudo ./scripts/post-patch-check.sh --report
 ```
 
+<img src="docs/images/linux-post-check.svg" width="720" alt="Sample output of the Linux post-patch check, with every check passed">
+
+> **Always do this one by hand:** open the application, or ask its owner to test it. A healthy server does not prove a healthy application.
+
 ---
 
-## 🖥️ Example Console Output
+## Step 5: Close or roll back
 
-```text
-============================================================
- Linux Post-Patch Verification Report - prod-app-01.corp.local
- Timestamp: 2026-12-16 03:42:10
-============================================================
-[PASS] OS Release : SUSE Linux Enterprise Server 15 SP5
-[PASS] Active Kernel : 5.14.21-150500.55.83-default
-[PASS] Kernel Alignment : Running latest installed kernel (5.14.21-150500.55.83-default)
-[PASS] Reboot Verification : Recent reboot confirmed (up 14 minutes)
-[PASS] Stale Processes (zypper ps) : 0 processes holding deleted libraries
-[PASS] Systemd Services : All systemd units healthy (0 failed)
-============================================================
- RESULT: Host passed all post-patch verification checks.
- Report saved to: post-patch-report-prod-app-01-20261216-0342.txt
+### Everything works
+
+- [ ] Attach the report, or your manual results, to the change ticket.
+- [ ] Turn monitoring alerts back on.
+- [ ] Resume the cluster node, if you drained it: `Resume-ClusterNode -Failback Immediate`
+- [ ] Delete the VM snapshot after the agreed waiting time.
+
+### Something is broken
+
+Roll back while you are still inside the maintenance window.
+
+| Platform | Command | Notes |
+| :--- | :--- | :--- |
+| **Windows**, cumulative update | `dism /online /get-packages /format:table`<br>`dism /online /remove-package /packagename:<name>` | `wusa /uninstall` does not work when the update also contains a servicing stack update |
+| **Windows**, single KB | `wusa /uninstall /kb:<number> /norestart` | |
+| **SLES** with Btrfs | `sudo snapper rollback <number>`, then reboot | Use the snapshot from before the patch |
+| **SUSE**, one package | `sudo zypper install --oldpackage <pkg>=<version>` | |
+| **RHEL family** | `sudo dnf history`, then `sudo dnf history undo <ID>` | The old packages must still be in a repository |
+| **Debian / Ubuntu** | `sudo apt install <pkg>=<version>` | |
+| **Linux**, bad kernel | Choose the previous kernel in the GRUB menu | Usually the fastest fix |
+
+> **Careful with VM snapshots:** going back to one loses everything written after it. On databases, check with the owner first.
+
+---
+
+## Script reference
+
+| Result | Meaning | Exit code |
+| :--- | :--- | :--- |
+| `PASS` | Looks good | `0` |
+| `WARN` | A person should look at it | `0` |
+| `FAIL` | Blocks the change | `1` |
+
+A server with only `WARN` results still returns `0`. The Linux scripts return `2` for an unknown option.
+
+| Script | Options (default) |
+| :--- | :--- |
+| `Invoke-PrePatchCheck.ps1` | `-MinFreeSpaceGB` (15), `-CriticalFreeSpaceGB` (5), `-MaxPatchAgeDays` (45), `-ExcludeServices`, `-NoPause` |
+| `Invoke-PostPatchCheck.ps1` | `-MaxUptimeHours` (24), `-HoursBack` (24), `-MinFreeSpaceGB` (15), `-CriticalFreeSpaceGB` (5), `-ExcludeServices`, `-ExportReport`, `-ReportPath`, `-NoPause` |
+| `pre-patch-check.sh` | `--no-color` |
+| `post-patch-check.sh` | `--no-color`, `--report`, `--report-dir DIR` |
+
+For Tanium or any other automated run, add `-NoPause` so the Windows scripts do not wait for a key:
+
+```powershell
+.\scripts\Invoke-PostPatchCheck.ps1 -NoPause -ExportReport -ReportPath C:\Temp\PatchReports
 ```
 
 ---
 
-## 📉 Troubleshooting & Recovery Matrix
+## Troubleshooting
 
-| Platform | Symptom / Failure | Diagnostic & Remediation Commands |
+| Platform | Problem | What to do |
 | :--- | :--- | :--- |
-| **Windows** | Corrupted component store / failed KB | `sfc /scannow` followed by `DISM /Online /Cleanup-Image /RestoreHealth` |
-| **Windows** | Windows Update stuck downloading | `net stop wuauserv && net stop bits` → clear `C:\Windows\SoftwareDistribution\Download\*` → restart services |
-| **Debian/Ubuntu** | Interrupted `dpkg` / broken dependencies | `sudo dpkg --configure -a && sudo apt --fix-broken install` |
-| **RHEL/Oracle** | Corrupted RPM database or stale cache | `sudo rm -f /var/lib/rpm/__db* && sudo rpm --rebuilddb && sudo dnf clean all` |
-| **SUSE** | Repository metadata mismatch / broken deps | `sudo zypper clean --all && sudo zypper refresh && sudo zypper verify` |
+| **Windows** | Update fails, or damaged system files | `DISM /Online /Cleanup-Image /RestoreHealth` first, then `sfc /scannow` |
+| **Windows** | Downloads are stuck | Stop `wuauserv` and `bits`, delete the contents of `C:\Windows\SoftwareDistribution\Download`, start them again |
+| **Windows** | You need the details | `C:\Windows\Logs\CBS\CBS.log`, or `Get-WindowsUpdateLog` |
+| **SUSE** | Repository or dependency errors | `sudo zypper clean --all && sudo zypper refresh && sudo zypper verify` |
+| **RHEL family** | Damaged RPM database | Back up `/var/lib/rpm`, then `sudo rpm --rebuilddb && sudo dnf clean all` |
+| **Debian / Ubuntu** | Interrupted installation | `sudo dpkg --configure -a && sudo apt --fix-broken install` |
+| **Linux** | You need the history | `/var/log/zypp/history`, `dnf history` or `/var/log/apt/history.log` |
 
 ---
 
-## 📊 KPIs & Golden Rules
+## Planning notes
 
-### Trackable Operational Metrics
-* **Patch Success Rate:** Percentage of hosts patched cleanly without rollback.
-* **Mean Time to Patch (MTTP):** Average execution duration per maintenance window.
-* **Critical CVE Remediation SLA:** Time elapsed from vendor release to production deployment.
-* **Post-Patch Incident Rate:** Service disruptions attributed to recent updates.
+**Patch now, outside the normal cycle, when a vulnerability:**
 
-### Common Pitfalls to Avoid
-* ❌ Patching without a **VM snapshot** or verified **backup**.
-* ❌ Ignoring `/boot` or `C:\` free space before kernel/cumulative updates.
-* ❌ Skipping vendor release notes and known-issue advisories.
-* ❌ Forgetting to restart services holding old libraries (`zypper ps -s`).
+- is in the [CISA Known Exploited Vulnerabilities](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) list, or
+- has a CVSS score of 9.0 or higher and the server is exposed to it.
 
-> **The Patcher's Golden Rule:**  
-> *Plan. Snapshot. Validate. Patch. Verify.*  
-> **And never patch production on a Friday.**
+**Check support dates** on [endoflife.date](https://endoflife.date). A server without vendor support gets no patches, so it needs an upgrade plan or paid extended support.
+
+**Numbers worth tracking:** patch success rate, time from release to production for critical patches, and incidents caused by patching.
+
+> **House rule:** Plan. Snapshot. Validate. Patch. Verify. And never patch production on a Friday.
+
+## License
+
+[MIT](LICENSE)

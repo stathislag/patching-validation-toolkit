@@ -86,5 +86,5 @@ The next run replaces the reports. Copy them to the change ticket first, if you 
 | `Permission denied (publickey)` | Copy your key: `ssh-copy-id admin@linux-srv01.example.com` |
 | `Incorrect sudo password` | Run again with `--ask-become-pass` |
 | Windows: `the specified credentials were rejected` | Check the user name format. `user@DOMAIN` needs Kerberos or NTLM, a local account is just `user` |
-| Windows: connection timeout | Port 5985 is closed. Check the firewall, or ask who manages it |
+| Windows: `timed out waiting for ping module test` | The server did not answer for 60 seconds. If it is still starting, wait longer with `-e connect_timeout=300`. If not, port 5985 may be closed. Check the firewall, or ask who manages it |
 | WSL ignores `ansible.cfg` | This happens under `/mnt/c`. Clone the repository inside WSL, for example in your home folder |

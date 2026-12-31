@@ -9,6 +9,8 @@
   become: true
   ignore_unreachable: true
   ignore_errors: true
+  vars:
+    ansible_ssh_retries: 3   # a server that has just rebooted may refuse the first connection
   tasks:
     # The script module does not need Python on the server
     - name: Run {{ linux_script }}
@@ -27,7 +29,15 @@
   ignore_unreachable: true
   ignore_errors: true
   tasks:
+    # A server that has just rebooted may refuse the first connection
+    - name: Wait for the server to answer
+      ansible.builtin.wait_for_connection:
+        timeout: "{{ connect_timeout | default(60) | int }}"
+        sleep: 5
+      register: online
+
     - name: Create a temporary folder
+      when: online is succeeded
       ansible.windows.win_tempfile:
         state: directory
       register: folder
@@ -72,7 +82,7 @@
          else 'WARN' if problems
          else 'PASS' }}
     reason: >-
-      {{ [check.stderr | default('', true), check.msg | default('', true),
+      {{ [online.msg | default('', true), check.stderr | default('', true), check.msg | default('', true),
           folder.msg | default('', true), 'no output from the script'] | select | first | trim }}
   tasks:
     - name: Collect the result

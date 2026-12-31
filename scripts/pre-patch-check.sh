@@ -2,7 +2,7 @@
 # ============================================================================
 # Linux Pre-Patch Health & Readiness Check
 # Supports: SLES/openSUSE, RHEL/Oracle/AlmaLinux/CentOS, Debian/Ubuntu
-# Usage: sudo ./pre-patch-check.sh [--no-color]
+# Usage: sudo ./pre-patch-check.sh [--no-color] [--new-baseline]
 # Changes nothing except one file: it saves the current state (the baseline),
 # so post-patch-check.sh can show what changed.
 # Exit code: 0 = no FAIL results, 1 = at least one FAIL, 2 = wrong option
@@ -12,10 +12,12 @@ set -u
 export LC_ALL=C   # keep command output in English so it can be parsed
 
 COLOR=0; [ -t 1 ] && COLOR=1
+NEW_BASELINE=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --no-color) COLOR=0 ;;
-        -h|--help)  echo "Usage: sudo $0 [--no-color]"; exit 0 ;;
+        --new-baseline) NEW_BASELINE=1 ;;
+        -h|--help)  echo "Usage: sudo $0 [--no-color] [--new-baseline]"; exit 0 ;;
         *)          echo "Unknown option: $1" >&2; exit 2 ;;
     esac
     shift
@@ -115,6 +117,8 @@ else result PASS "Package Locks" "None"; fi
 
 REASON=$(reboot_reason)
 if [ -n "$REASON" ]; then result WARN "Pending Reboot" "Reboot before patching ($REASON)"
+elif command -v yum >/dev/null && ! command -v needs-restarting >/dev/null; then
+    result WARN "Pending Reboot" "Could not check, needs-restarting is missing (install dnf-utils)"
 else result PASS "Pending Reboot" "None"; fi
 
 if [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = "yes" ] ||
@@ -130,8 +134,21 @@ if [ -d /run/systemd/system ]; then
     else result PASS "Failed Units" "None"; fi
 fi
 
+# True when the baseline is less than a day old and the server has rebooted since.
+# Then patching has probably started, and a new baseline would hide what changed.
+baseline_in_use() {
+    local saved now up
+    saved=$(date -d "$(sed -n 's/^saved //p' "$BASELINE" 2>/dev/null)" +%s 2>/dev/null) || return 1
+    now=$(date +%s)
+    up=$(awk '{print int($1)}' /proc/uptime)
+    [ -s "$BASELINE" ] && [ "$saved" -lt "$((now - up))" ] && [ "$((now - saved))" -lt 86400 ]
+}
+
 # Save the baseline (root only folder, survives the reboot)
-if [ "$(id -u)" -eq 0 ]; then
+if [ "$(id -u)" -ne 0 ]; then :
+elif [ "$NEW_BASELINE" -eq 0 ] && baseline_in_use; then
+    result WARN "Baseline" "Kept the one from $(sed -n 's/^saved //p' "$BASELINE"), the server has rebooted since (--new-baseline replaces it)"
+else
     umask 077
     if mkdir -p "${BASELINE%/*}" && {
         echo "saved $(date '+%Y-%m-%d %H:%M:%S')"

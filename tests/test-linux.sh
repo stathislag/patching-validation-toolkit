@@ -39,6 +39,12 @@ OUT=$(./post-patch-check.sh 2>&1)
 expect "service that failed before is only a WARN" "[WARN] patch-test-broken.service : Already failed before patching" "$OUT"
 if grep -q 'patch-test-ok' <<< "$OUT"; then echo "NOT OK: healthy service was reported"; ERRORS=$((ERRORS + 1)); fi
 
+# A second pre-check after the reboot must not replace the baseline
+SAVED=$(date -d "@$(($(date +%s) - $(cut -d. -f1 /proc/uptime) - 600))" '+%Y-%m-%d %H:%M:%S')
+sed -i "s/^saved .*/saved $SAVED/" /var/lib/patch-check/baseline.txt
+expect "baseline from before the reboot is kept" "[WARN] Baseline : Kept the one from $SAVED" "$(./pre-patch-check.sh 2>&1)"
+expect "--new-baseline replaces it" "[PASS] Baseline : Saved" "$(./pre-patch-check.sh --new-baseline 2>&1)"
+
 systemctl stop patch-test-ok
 DIR=$(mktemp -d)
 OUT=$(./post-patch-check.sh --report-dir "$DIR" 2>&1); CODE=$?; echo "$OUT"

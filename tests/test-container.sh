@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks that both Linux scripts run without errors on a distribution.
-# Containers have no systemd, so services are tested in test-linux.sh instead.
+# There is no systemd here, so services are tested in test-linux.sh instead.
 set -u
 cd "$(dirname "$0")/../scripts" || exit 1
 ERRORS=0

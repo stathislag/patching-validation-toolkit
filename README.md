@@ -102,7 +102,7 @@ sudo ./scripts/pre-patch-check.sh
 
 The script also saves a **baseline**: the running services, the kernel or build, and the free space. The post-patch script in step 4 compares with it.
 
-> **Run it before patching, not after.** Every run replaces the baseline.
+> **Run it before patching, not after.** If you run it again after the reboot by mistake, it keeps the baseline from the last 24 hours. If there was no reboot, it replaces it.
 
 > **Go or no-go:** any `FAIL` means stop and fix it first. Read every `WARN` and decide. If all is `PASS`, continue.
 
@@ -266,12 +266,12 @@ A server with only `WARN` results still returns `0`. The Linux scripts return `2
 
 | Script | Options (default) |
 | :--- | :--- |
-| `Invoke-PrePatchCheck.ps1` | `-MinFreeSpaceGB` (15), `-CriticalFreeSpaceGB` (5), `-MaxPatchAgeDays` (45), `-ExcludeServices`, `-NoPause` |
+| `Invoke-PrePatchCheck.ps1` | `-MinFreeSpaceGB` (15), `-CriticalFreeSpaceGB` (5), `-MaxPatchAgeDays` (45), `-ExcludeServices`, `-NewBaseline`, `-NoPause` |
 | `Invoke-PostPatchCheck.ps1` | `-MaxUptimeHours` (24), `-HoursBack` (24), `-MinFreeSpaceGB` (15), `-CriticalFreeSpaceGB` (5), `-ExcludeServices`, `-ExportReport`, `-ReportPath`, `-NoPause` |
-| `pre-patch-check.sh` | `--no-color` |
+| `pre-patch-check.sh` | `--no-color`, `--new-baseline` |
 | `post-patch-check.sh` | `--no-color`, `--report`, `--report-dir DIR` |
 
-The baseline is saved in `C:\ProgramData\PatchCheck\baseline.json` on Windows and `/var/lib/patch-check/baseline.txt` on Linux. Without it, or if it is older than 7 days, the post-patch script shows a `WARN`.
+The baseline is saved in `C:\ProgramData\PatchCheck\baseline.json` on Windows and `/var/lib/patch-check/baseline.txt` on Linux. Without it, or if it is older than 7 days, the post-patch script shows a `WARN`. Use `-NewBaseline` or `--new-baseline` to replace it on purpose.
 
 For Tanium or any other automated run, add `-NoPause` so the Windows scripts do not wait for a key:
 
@@ -281,7 +281,7 @@ For Tanium or any other automated run, add `-NoPause` so the Windows scripts do 
 
 ### Automated tests
 
-Every change runs the scripts on GitHub: Windows Server 2022 and 2025 (PowerShell 5.1 and 7) and Ubuntu, where a test stops a service and checks that the script reports it. On openSUSE Leap, Oracle Linux, AlmaLinux and Debian containers, the tests check that the Linux scripts run without errors. They do not test a real patch and reboot.
+Every change runs the scripts on GitHub: Windows Server 2022 and 2025 (PowerShell 5.1 and 7) Ubuntu, openSUSE Leap, Oracle Linux, AlmaLinux and Debian. A test stops a service and checks that the script reports it. openSUSE, Oracle, AlmaLinux and Debian run in containers. A real patch and reboot is not tested.
 
 ---
 

@@ -22,7 +22,7 @@
 .PARAMETER ReportPath
     Report folder (default: current folder, or Desktop\PatchReports when prompted).
 .PARAMETER NoPause
-    Skip the interactive save prompt. Use it for automated runs.
+    Skip the prompts. Use it for automated runs.
 #>
 [CmdletBinding()]
 param(
@@ -144,9 +144,21 @@ if (-not $Principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
         else { Add-Result WARN 'Recent KBs' "None since $($Cutoff.ToString('yyyy-MM-dd'))" }
     } catch { Add-Result WARN 'Recent KBs' "Query failed: $($_.Exception.Message)" }
 
-    # 6-8. System log: failed updates, unexpected shutdowns, disk errors
+    # 6. Failed updates (event 20), except the ones that installed later (event 19, same KB)
+    try {
+        $Provider = 'Microsoft-Windows-WindowsUpdateClient'
+        $Installed = @(Get-EventList @{ ProviderName = $Provider; Id = 19 })
+        $Failed = @(Get-EventList @{ ProviderName = $Provider; Id = 20 } | Where-Object {
+                $KB = [regex]::Match("$($_.Message)", 'KB\d+').Value
+                $Time = $_.TimeCreated
+                -not ($KB -and ($Installed | Where-Object { $_.TimeCreated -gt $Time -and $_.Message -match "$KB\b" }))
+            } | Sort-Object TimeCreated -Descending)
+        if ($Failed) { Add-Result FAIL 'Failed Updates' "$($Failed.Count) in last ${HoursBack}h, latest $($Failed[0].TimeCreated.ToString('yyyy-MM-dd HH:mm')): $($Failed[0].Message -replace '\s+', ' ')" }
+        else { Add-Result PASS 'Failed Updates' "0 in last ${HoursBack}h" }
+    } catch { Add-Result WARN 'Failed Updates' "Query failed: $($_.Exception.Message)" }
+
+    # 7-8. System log: unexpected shutdowns and disk errors
     $EventChecks = @(
-        @{ Name = 'Failed Updates'; Status = 'FAIL'; Filters = @(@{ ProviderName = 'Microsoft-Windows-WindowsUpdateClient'; Id = 20 }) }
         @{ Name = 'Unexpected Shutdowns'; Status = 'WARN'; Filters = @(
                 @{ ProviderName = 'Microsoft-Windows-Kernel-Power'; Id = 41 }
                 @{ ProviderName = 'EventLog'; Id = 6008 }) }
@@ -201,8 +213,9 @@ Write-Line $Divider
 if ($Failures.Count) { Write-Line "RESULT: $($Failures.Count) issue(s) found. Investigate before closing the Change Ticket." Red }
 else { Write-Line 'RESULT: Host passed all post-patch checks.' Green }
 
-# Save the report: -ExportReport, or a Y/N prompt that also keeps the window open
-if (-not $ExportReport -and -not $NoPause -and $Host.Name -eq 'ConsoleHost' -and -not [Console]::IsInputRedirected) {
+# Save the report: -ExportReport, or a Y/N prompt
+$Interactive = -not $NoPause -and $Host.Name -eq 'ConsoleHost' -and -not [Console]::IsInputRedirected
+if (-not $ExportReport -and $Interactive) {
     try {
         if ((Read-Host 'Save report? (Y/N)') -match '^y') {
             $ExportReport = $true
@@ -217,6 +230,11 @@ if ($ExportReport) {
         $Report | Set-Content -LiteralPath $File -Encoding UTF8
         Write-Host "Report saved to: $File" -ForegroundColor Cyan
     } catch { Write-Host "[WARN] Report not saved: $($_.Exception.Message)" -ForegroundColor Yellow }
+}
+
+# Keep the window open when started with a double-click
+if ($Interactive -and $PSCommandPath) {
+    try { [void](Read-Host 'Press Enter to finish') } catch { Write-Verbose 'No interactive console, pause skipped.' }
 }
 
 # When pasted into a console, do not close it

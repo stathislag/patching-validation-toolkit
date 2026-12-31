@@ -17,6 +17,8 @@
     Warn when the newest installed KB is older than this (default: 45).
 .PARAMETER ExcludeServices
     Automatic services to ignore.
+.PARAMETER NewBaseline
+    Replace the baseline even when the server has rebooted since it was saved.
 .PARAMETER NoPause
     Skip the "Press Enter to finish" prompt. Use it for automated runs.
 #>
@@ -26,6 +28,7 @@ param(
     [ValidateRange(1, 10000)][int]$CriticalFreeSpaceGB = 5,
     [ValidateRange(1, 3650)][int]$MaxPatchAgeDays = 45,
     [string[]]$ExcludeServices = @('sppsvc', 'gpsvc', 'RemoteRegistry', 'edgeupdate', 'MapsBroker'),
+    [switch]$NewBaseline,
     [switch]$NoPause
 )
 
@@ -179,19 +182,27 @@ if (-not $Principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
         Add-Result $Status 'Last KB' "$($Last.HotFixID) on $($Last.InstalledOn.ToString('yyyy-MM-dd')) ($Age days ago)"
     } catch { Add-Result WARN 'Last KB' "Query failed: $($_.Exception.Message)" }
 
-    # 12. Save the baseline for the post-patch check
+    # 12. Save the baseline for the post-patch check. Keep the old one when it is less than a
+    # day old and the server has rebooted since: patching has probably started, and a new
+    # baseline would hide what changed.
     try {
         $Folder = New-Item -ItemType Directory -Path (Join-Path $env:ProgramData 'PatchCheck') -Force
         $File = Join-Path $Folder.FullName 'baseline.json'
+        $Old = if (Test-Path -LiteralPath $File) { try { (Get-Content -LiteralPath $File -Raw | ConvertFrom-Json).Saved } catch { $null } }
+        $InUse = $Old -and [datetime]$Old -lt $OS.LastBootUpTime -and [datetime]$Old -gt (Get-Date).AddDays(-1)
         $Running = @($Services | Where-Object State -EQ 'Running')
-        @{
-            Saved   = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
-            Build   = "$($OS.BuildNumber).$UBR"
-            FreeGB  = ($Drives | Where-Object DeviceID -EQ $env:SystemDrive).FreeSpace / 1GB
-            Running = @($Running.Name)
-            Stopped = @($Services | Where-Object State -NE 'Running' | Select-Object -ExpandProperty Name)
-        } | ConvertTo-Json | Set-Content -LiteralPath $File -Encoding UTF8
-        Add-Result PASS 'Baseline' "Saved, $($Running.Count) running services ($File)"
+        if ($InUse -and -not $NewBaseline) {
+            Add-Result WARN 'Baseline' "Kept the one from $Old, the server has rebooted since (-NewBaseline replaces it)"
+        } else {
+            @{
+                Saved   = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+                Build   = "$($OS.BuildNumber).$UBR"
+                FreeGB  = ($Drives | Where-Object DeviceID -EQ $env:SystemDrive).FreeSpace / 1GB
+                Running = @($Running.Name)
+                Stopped = @($Services | Where-Object State -NE 'Running' | Select-Object -ExpandProperty Name)
+            } | ConvertTo-Json | Set-Content -LiteralPath $File -Encoding UTF8
+            Add-Result PASS 'Baseline' "Saved, $($Running.Count) running services ($File)"
+        }
     } catch { Add-Result WARN 'Baseline' "Not saved: $($_.Exception.Message)" }
 }
 

@@ -34,6 +34,15 @@ Assert-That 'pre-check reaches the result' ($Run.Text -match 'RESULT:')
 $Run = Invoke-Script 'Invoke-PostPatchCheck.ps1'
 Assert-That 'running service is not reported' ($Run.Text -notmatch '\[Spooler\]')
 
+# A second pre-check after the reboot must not replace the baseline
+$Data = Get-Content $BaselineFile -Raw | ConvertFrom-Json
+$Data.Saved = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.AddMinutes(-10).ToString('yyyy-MM-dd HH:mm:ss')
+$Data | ConvertTo-Json | Set-Content $BaselineFile -Encoding UTF8
+$Run = Invoke-Script 'Invoke-PrePatchCheck.ps1'
+Assert-That 'baseline from before the reboot is kept' ($Run.Text -match '\[WARN\] Baseline : Kept the one from')
+$Run = Invoke-Script 'Invoke-PrePatchCheck.ps1' '-NewBaseline'
+Assert-That '-NewBaseline replaces it' ($Run.Text -match '\[PASS\] Baseline : Saved')
+
 Stop-Service Spooler -Force
 $Folder = Join-Path ([IO.Path]::GetTempPath()) 'patch-report'
 $Run = Invoke-Script 'Invoke-PostPatchCheck.ps1' '-ExportReport', '-ReportPath', $Folder

@@ -115,11 +115,16 @@ result "$STATUS" "Disk (/)" "$FREE MB free${WAS:+ (was $WAS MB)}"
 
 REASON=$(reboot_reason)
 if [ -n "$REASON" ]; then result FAIL "Pending Reboot" "Another reboot is needed ($REASON)"
+elif command -v yum >/dev/null && ! command -v needs-restarting >/dev/null; then
+    result WARN "Pending Reboot" "Could not check, needs-restarting is missing (install dnf-utils)"
 else result PASS "Pending Reboot" "None"; fi
 
 if command -v zypper >/dev/null; then
-    STALE=$(zypper ps -s 2>/dev/null | grep -cE '^[0-9]+')
-    if [ "$STALE" -gt 0 ]; then result WARN "Stale Processes" "$STALE still using deleted files (see: zypper ps -s)"
+    OUTPUT=$(zypper ps -s 2>/dev/null); CODE=$?
+    STALE=$(grep -cE '^[0-9]+' <<< "$OUTPUT")
+    # zypper codes from 100 up are information, not errors
+    if [ "$CODE" -gt 0 ] && [ "$CODE" -lt 100 ]; then result WARN "Stale Processes" "Could not check, zypper ps failed (is lsof installed?)"
+    elif [ "$STALE" -gt 0 ]; then result WARN "Stale Processes" "$STALE still using deleted files (see: zypper ps -s)"
     else result PASS "Stale Processes" "None"; fi
 fi
 

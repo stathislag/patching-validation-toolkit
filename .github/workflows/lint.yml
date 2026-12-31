@@ -46,5 +46,5 @@ jobs:
         working-directory: ansible
         run: |
           pipx install --include-deps ansible-lint
-          ansible-galaxy collection install ansible.windows
+          ansible-galaxy collection install ansible.windows --force
           ansible-lint --offline pre-check.yml post-check.yml check.yml

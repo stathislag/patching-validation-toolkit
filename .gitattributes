@@ -1,2 +1,8 @@
 *.ps1 linguist-language=PowerShell
 *.sh linguist-language=Shell
+
+# Linux files keep Linux line endings, also when the repository is cloned on Windows
+*.sh text eol=lf
+*.yml text eol=lf
+*.ini text eol=lf
+*.cfg text eol=lf

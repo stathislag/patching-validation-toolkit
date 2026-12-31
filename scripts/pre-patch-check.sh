@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # ============================================================================
-# Linux Pre-Patch Health & Readiness Check (read-only)
+# Linux Pre-Patch Health & Readiness Check
 # Supports: SLES/openSUSE, RHEL/Oracle/AlmaLinux/CentOS, Debian/Ubuntu
 # Usage: sudo ./pre-patch-check.sh [--no-color]
+# Changes nothing except one file: it saves the current state (the baseline),
+# so post-patch-check.sh can show what changed.
 # Exit code: 0 = no FAIL results, 1 = at least one FAIL, 2 = wrong option
 # ============================================================================
 
@@ -20,6 +22,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 FAILS=0
+BASELINE=/var/lib/patch-check/baseline.txt
 
 # say COLOR_CODE TEXT
 say() {
@@ -69,9 +72,24 @@ reboot_reason() {
     fi
 }
 
+# Running services, without the ones systemd starts and stops on demand (static, transient)
+running_services() {
+    local units
+    mapfile -t units < <(systemctl list-units --type=service --state=running --no-legend --plain | awk '{print $1}')
+    [ "${#units[@]}" -gt 0 ] || return 0
+    systemctl show -p Id -p UnitFileState -- "${units[@]}" | awk '
+        function emit() { if (id != "" && state != "" && state !~ /^(static|transient)$/) print id; id = state = "" }
+        /^Id=/            { id = substr($0, 4) }
+        /^UnitFileState=/ { state = substr($0, 15) }
+        /^$/              { emit() }
+        END               { emit() }' | sort -u
+}
+
+failed_services() { systemctl --failed --no-legend --plain | awk '{print $1}' | sort -u; }
+
 LINE=$(printf '=%.0s' {1..60})
 say 36 "$LINE"
-say 36 "Linux Pre-Patch Report - $(hostname -f 2>/dev/null || hostname) ($(date '+%Y-%m-%d %H:%M:%S'))"
+say 36 "Linux Pre-Patch Report - $(hostname -f 2>/dev/null || uname -n) ($(date '+%Y-%m-%d %H:%M:%S'))"
 say 36 "$LINE"
 
 if [ "$(id -u)" -eq 0 ]; then result PASS "Privileges" "Running as root"
@@ -106,10 +124,28 @@ else
     result WARN "Time Sync" "Not synchronized"
 fi
 
-if command -v systemctl >/dev/null; then
-    UNITS=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | paste -sd ' ' -)
+if [ -d /run/systemd/system ]; then
+    UNITS=$(failed_services | paste -sd ' ' -)
     if [ -n "$UNITS" ]; then result WARN "Failed Units" "Already failed: $UNITS"
     else result PASS "Failed Units" "None"; fi
+fi
+
+# Save the baseline (root only folder, survives the reboot)
+if [ "$(id -u)" -eq 0 ]; then
+    umask 077
+    if mkdir -p "${BASELINE%/*}" && {
+        echo "saved $(date '+%Y-%m-%d %H:%M:%S')"
+        echo "kernel $(uname -r)"
+        echo "disk $(df -Pm / | awk 'NR==2 {print $4}')"
+        if [ -d /run/systemd/system ]; then
+            running_services | sed 's/^/running /'
+            failed_services | sed 's/^/failed /'
+        fi
+    } > "$BASELINE"; then
+        result PASS "Baseline" "Saved, $(grep -c '^running ' "$BASELINE") running services ($BASELINE)"
+    else
+        result WARN "Baseline" "Could not write $BASELINE"
+    fi
 fi
 
 say 36 "$LINE"

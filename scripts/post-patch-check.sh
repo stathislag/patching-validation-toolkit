@@ -25,6 +25,7 @@ done
 
 FAILS=0
 REPORT=""
+BASELINE=/var/lib/patch-check/baseline.txt   # written by pre-patch-check.sh
 
 # say COLOR_CODE TEXT (also adds the text to the report)
 say() {
@@ -60,9 +61,27 @@ reboot_reason() {
     fi
 }
 
+# Running services, without the ones systemd starts and stops on demand (static, transient)
+running_services() {
+    local units
+    mapfile -t units < <(systemctl list-units --type=service --state=running --no-legend --plain | awk '{print $1}')
+    [ "${#units[@]}" -gt 0 ] || return 0
+    systemctl show -p Id -p UnitFileState -- "${units[@]}" | awk '
+        function emit() { if (id != "" && state != "" && state !~ /^(static|transient)$/) print id; id = state = "" }
+        /^Id=/            { id = substr($0, 4) }
+        /^UnitFileState=/ { state = substr($0, 15) }
+        /^$/              { emit() }
+        END               { emit() }' | sort -u
+}
+
+failed_services() { systemctl --failed --no-legend --plain | awk '{print $1}' | sort -u; }
+
+# before KEY: values saved under KEY by the pre-check, or nothing
+before() { sed -n "s/^$1 //p" "$BASELINE" 2>/dev/null; }
+
 LINE=$(printf '=%.0s' {1..60})
 say 36 "$LINE"
-say 36 "Linux Post-Patch Report - $(hostname -f 2>/dev/null || hostname) ($(date '+%Y-%m-%d %H:%M:%S'))"
+say 36 "Linux Post-Patch Report - $(hostname -f 2>/dev/null || uname -n) ($(date '+%Y-%m-%d %H:%M:%S'))"
 say 36 "$LINE"
 
 if [ "$(id -u)" -eq 0 ]; then result PASS "Privileges" "Running as root"
@@ -71,15 +90,28 @@ else result FAIL "Privileges" "Run with sudo, some checks need root"; fi
 # shellcheck disable=SC1091
 result PASS "OS Release" "$(. /etc/os-release 2>/dev/null && echo "${PRETTY_NAME:-Unknown Linux}")"
 
+SAVED=$(before saved)
+if [ -z "$SAVED" ]; then result WARN "Baseline" "Not found - run pre-patch-check.sh before patching to see what changed"
+elif [ "$(date -d "$SAVED" +%s)" -lt "$(date -d '7 days ago' +%s)" ]; then result WARN "Baseline" "Old, from $SAVED"
+else result PASS "Baseline" "Comparing with $SAVED"; fi
+
 RUNNING=$(uname -r)
+WAS=$(before kernel)
+if [ -z "$WAS" ]; then WAS=""; elif [ "$WAS" = "$RUNNING" ]; then WAS=", same as before"; else WAS=", was $WAS"; fi
 LATEST=$(latest_kernel "$RUNNING")
 if [ -z "$LATEST" ]; then result WARN "Kernel" "$RUNNING (no installed kernel found in /boot to compare)"
-elif [ "$LATEST" = "$RUNNING" ]; then result PASS "Kernel" "$RUNNING (latest installed)"
-else result WARN "Kernel" "Running $RUNNING, latest installed is $LATEST"; fi
+elif [ "$LATEST" = "$RUNNING" ]; then result PASS "Kernel" "$RUNNING (latest installed$WAS)"
+else result WARN "Kernel" "Running $RUNNING, latest installed is $LATEST$WAS"; fi
 
 HOURS=$(awk '{print int($1 / 3600)}' /proc/uptime)
 if [ "$HOURS" -gt 24 ]; then result WARN "Reboot" "Up ${HOURS}h - was the reboot skipped?"
 else result PASS "Reboot" "Up ${HOURS}h"; fi
+
+FREE=$(df -Pm / | awk 'NR==2 {print $4}')
+WAS=$(before disk)
+STATUS=PASS
+if [ "$FREE" -lt 2048 ]; then STATUS=FAIL; elif [ "$FREE" -lt 5120 ]; then STATUS=WARN; fi
+result "$STATUS" "Disk (/)" "$FREE MB free${WAS:+ (was $WAS MB)}"
 
 REASON=$(reboot_reason)
 if [ -n "$REASON" ]; then result FAIL "Pending Reboot" "Another reboot is needed ($REASON)"
@@ -91,13 +123,27 @@ if command -v zypper >/dev/null; then
     else result PASS "Stale Processes" "None"; fi
 fi
 
-if command -v systemctl >/dev/null; then
-    UNITS=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | paste -sd ' ' -)
-    case "$UNITS" in
-        "")             result PASS "Failed Units" "None" ;;
-        mcelog.service) result WARN "Failed Units" "mcelog.service (normal on VMs)" ;;
-        *)              result FAIL "Failed Units" "$UNITS" ;;
-    esac
+# Services: list only the failed ones and the ones that ran before and do not run now
+if [ -d /run/systemd/system ]; then
+    if [ "$(systemctl is-system-running)" = "starting" ]; then
+        result WARN "Boot" "Services are still starting, run this again in a few minutes"
+    fi
+    PROBLEMS=$( { failed_services; comm -23 <(before running | sort -u) <(running_services); } | sort -u)
+    while read -r unit; do
+        [ -n "$unit" ] || continue
+        if before failed | grep -Fxq -- "$unit"; then
+            result WARN "$unit" "Already failed before patching"
+        elif before running | grep -Fxq -- "$unit"; then
+            result FAIL "$unit" "Running before, not running now (see: journalctl -u $unit -b)"
+        elif [ "$unit" = "mcelog.service" ]; then
+            result WARN "$unit" "Failed (normal on VMs)"
+        else
+            result FAIL "$unit" "Failed (see: journalctl -u $unit -b)"
+        fi
+    done <<< "$PROBLEMS"
+    if [ -n "$PROBLEMS" ]; then :
+    elif [ -n "$SAVED" ]; then result PASS "Services" "All $(before running | grep -c .) services from the baseline are running"
+    else result PASS "Services" "None failed"; fi
 fi
 
 say 36 "$LINE"
@@ -105,7 +151,7 @@ if [ "$FAILS" -gt 0 ]; then say 31 "RESULT: $FAILS issue(s) found. Investigate b
 else say 32 "RESULT: Host passed all post-patch checks."; fi
 
 if [ -n "$REPORT_DIR" ]; then
-    FILE="${REPORT_DIR%/}/post-patch-report-$(hostname -s 2>/dev/null || hostname)-$(date '+%Y%m%d-%H%M').txt"
+    FILE="${REPORT_DIR%/}/post-patch-report-$(hostname -s 2>/dev/null || uname -n)-$(date '+%Y%m%d-%H%M').txt"
     if mkdir -p "$REPORT_DIR" && printf '%s' "$REPORT" > "$FILE"; then echo "Report saved to: $FILE"
     else echo "Report NOT saved: $FILE" >&2; fi
 fi

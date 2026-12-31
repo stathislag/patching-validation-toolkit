@@ -15,7 +15,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Run ShellCheck on Bash scripts
-        run: shellcheck scripts/*.sh
+        run: shellcheck scripts/*.sh tests/*.sh
 
   psscriptanalyzer:
     name: PSScriptAnalyzer (PowerShell)

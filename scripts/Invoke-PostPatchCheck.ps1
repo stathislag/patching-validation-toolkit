@@ -5,6 +5,7 @@
     Read-only checks after a maintenance window: reboot, build, disk space,
     pending reboot flags, active installers, recent KBs, failed updates,
     unexpected shutdowns, disk errors, time sync and automatic services.
+    Compares with the baseline saved by Invoke-PrePatchCheck.ps1, if there is one.
     Exit code: 0 = no FAIL results, 1 = at least one FAIL.
 .PARAMETER MaxUptimeHours
     Warn when uptime is higher than this (default: 24).
@@ -71,11 +72,24 @@ $Principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.Wind
 if (-not $Principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     Add-Result FAIL 'Privileges' 'Run PowerShell as Administrator.'
 } else {
+    # Baseline from the pre-patch check
+    $Baseline = $null
+    try {
+        $BaselineFile = Join-Path $env:ProgramData 'PatchCheck\baseline.json'
+        if (Test-Path -LiteralPath $BaselineFile) {
+            $Baseline = Get-Content -LiteralPath $BaselineFile -Raw | ConvertFrom-Json
+            if ([datetime]$Baseline.Saved -lt (Get-Date).AddDays(-7)) { Add-Result WARN 'Baseline' "Old, from $($Baseline.Saved)" }
+            else { Add-Result PASS 'Baseline' "Comparing with $($Baseline.Saved)" }
+        } else { Add-Result WARN 'Baseline' 'Not found - run Invoke-PrePatchCheck.ps1 before patching to see what changed' }
+    } catch { $Baseline = $null; Add-Result WARN 'Baseline' "Could not read it: $($_.Exception.Message)" }
+
     # 1. Build and reboot
     try {
         $OS = Get-CimInstance Win32_OperatingSystem
         $UBR = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name UBR -ErrorAction SilentlyContinue).UBR
-        Add-Result PASS 'OS Build' "$($OS.Caption) (Build $($OS.BuildNumber).$UBR)"
+        $Build = "$($OS.BuildNumber).$UBR"
+        $Was = if (-not $Baseline) { '' } elseif ($Baseline.Build -eq $Build) { ', same as before' } else { ", was $($Baseline.Build)" }
+        Add-Result PASS 'OS Build' "$($OS.Caption) (Build $Build$Was)"
 
         $Hours = [math]::Round(((Get-Date) - $OS.LastBootUpTime).TotalHours, 1)
         $Boot = "up ${Hours}h, last boot $($OS.LastBootUpTime.ToString('yyyy-MM-dd HH:mm:ss'))"
@@ -89,7 +103,8 @@ if (-not $Principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
         if (-not $Drive.Size) { throw "no data for $env:SystemDrive" }
         $FreeGB = [math]::Round($Drive.FreeSpace / 1GB, 2)
         $Status = if ($FreeGB -lt $CriticalFreeSpaceGB) { 'FAIL' } elseif ($FreeGB -lt $MinFreeSpaceGB) { 'WARN' } else { 'PASS' }
-        Add-Result $Status "Disk Space ($env:SystemDrive)" "$FreeGB GB free of $([math]::Round($Drive.Size / 1GB, 2)) GB"
+        $Was = if ($Baseline) { " (was $([math]::Round($Baseline.FreeGB, 2)) GB)" }
+        Add-Result $Status "Disk Space ($env:SystemDrive)" "$FreeGB GB free of $([math]::Round($Drive.Size / 1GB, 2)) GB$Was"
     } catch { Add-Result FAIL 'Disk Space' "Query failed: $($_.Exception.Message)" }
 
     # 3. Pending reboot (OS flags fail, leftover file renames only warn)
@@ -154,17 +169,32 @@ if (-not $Principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
         else { Add-Result PASS 'Time Sync' "Source: $Source" }
     } catch { Add-Result WARN 'Time Sync' "Query failed: $($_.Exception.Message)" }
 
-    # 10. Automatic services (0 = stopped normally, 1077 = not started since boot: warn only)
+    # 10. Services: list only what is stopped and should run, or ran before
     try {
-        $Stopped = @(Get-CimInstance Win32_Service -Filter "StartMode='Auto' AND State<>'Running'" | Where-Object {
-                -not $_.DelayedAutoStart -and $_.Name -notin $ExcludeServices -and
+        $Services = @(Get-CimInstance Win32_Service | Where-Object {
+                $_.Name -notin $ExcludeServices -and
                 $_.Name -notmatch '^(cbdhsvc|CDPUserSvc|OneSyncSvc|WpnUserService|clr_optimization|gupdate)'
             })
-        $List = ($Stopped | ForEach-Object { "$($_.DisplayName) [$($_.Name), exit $($_.ExitCode)]" }) -join ', '
-        if ($Stopped | Where-Object { $_.ExitCode -notin 0, 1077 }) { Add-Result FAIL 'Automatic Services' "Stopped: $List" }
-        elseif ($Stopped) { Add-Result WARN 'Automatic Services' "Stopped without error: $List" }
-        else { Add-Result PASS 'Automatic Services' 'All running' }
-    } catch { Add-Result WARN 'Automatic Services' "Query failed: $($_.Exception.Message)" }
+        $Problems = 0
+        foreach ($Service in $Services | Where-Object State -NE 'Running') {
+            $RanBefore = $Baseline -and $Service.Name -in $Baseline.Running
+            $Label = "$($Service.DisplayName) [$($Service.Name)]"
+            if ($RanBefore -and $Service.DelayedAutoStart) { Add-Result WARN $Label 'Running before, not running now (delayed start, check again in a few minutes)' }
+            elseif ($RanBefore) { Add-Result FAIL $Label "Running before, not running now (exit $($Service.ExitCode), startup type $($Service.StartMode))" }
+            elseif ($Service.StartMode -ne 'Auto' -or $Service.DelayedAutoStart) { continue }
+            elseif ($Baseline -and $Service.Name -in $Baseline.Stopped) { Add-Result WARN $Label 'Already stopped before patching' }
+            # 0 = stopped normally, 1077 = not started since boot
+            elseif ($Service.ExitCode -in 0, 1077) { Add-Result WARN $Label 'Stopped without error' }
+            else { Add-Result FAIL $Label "Stopped with error (exit $($Service.ExitCode))" }
+            $Problems++
+        }
+        foreach ($Name in $Baseline.Running | Where-Object { $_ -and $_ -notin $Services.Name -and $_ -notin $ExcludeServices }) {
+            Add-Result WARN $Name 'Running before, no longer installed'
+            $Problems++
+        }
+        if (-not $Problems -and $Baseline) { Add-Result PASS 'Services' "All $(@($Baseline.Running).Count) services from the baseline are running" }
+        elseif (-not $Problems) { Add-Result PASS 'Services' 'All automatic services are running' }
+    } catch { Add-Result WARN 'Services' "Query failed: $($_.Exception.Message)" }
 }
 
 Write-Line $Divider

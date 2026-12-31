@@ -2,10 +2,12 @@
 .SYNOPSIS
     Pre-patch health and readiness check for Windows Server.
 .DESCRIPTION
-    Read-only checks before a maintenance window: build, uptime, memory, disk
+    Checks before a maintenance window: build, uptime, memory, disk
     space, pending reboot flags, active installers, update services, update
     source, failover cluster, time sync, automatic services, disk errors and
-    age of the last installed KB.
+    age of the last installed KB. Changes nothing except one file: it saves the
+    current state (the baseline) in C:\ProgramData\PatchCheck, so
+    Invoke-PostPatchCheck.ps1 can show what changed.
     Exit code: 0 = no FAIL results, 1 = at least one FAIL.
 .PARAMETER MinFreeSpaceGB
     Warn when the system drive has less free space than this (default: 15).
@@ -150,11 +152,12 @@ if (-not $Principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 
     # 9. Automatic services already stopped before patching
     try {
-        $Stopped = @(Get-CimInstance Win32_Service -Filter "StartMode='Auto' AND State<>'Running'" | Where-Object {
-                -not $_.DelayedAutoStart -and $_.Name -notin $ExcludeServices -and
+        $Services = @(Get-CimInstance Win32_Service -Filter "StartMode='Auto'" | Where-Object {
+                $_.Name -notin $ExcludeServices -and
                 $_.Name -notmatch '^(cbdhsvc|CDPUserSvc|OneSyncSvc|WpnUserService|clr_optimization|gupdate)'
-            } | ForEach-Object { "$($_.DisplayName) [$($_.Name), exit $($_.ExitCode)]" })
-        if ($Stopped) { Add-Result WARN 'Automatic Services' "Already stopped: $($Stopped -join ', ')" }
+            })
+        $Stopped = @($Services | Where-Object { $_.State -ne 'Running' -and -not $_.DelayedAutoStart })
+        if ($Stopped) { Add-Result WARN 'Automatic Services' "Already stopped: $(($Stopped | ForEach-Object { "$($_.DisplayName) [$($_.Name), exit $($_.ExitCode)]" }) -join ', ')" }
         else { Add-Result PASS 'Automatic Services' 'All running' }
     } catch { Add-Result WARN 'Automatic Services' "Query failed: $($_.Exception.Message)" }
 
@@ -175,6 +178,21 @@ if (-not $Principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
         $Status = if ($Age -lt 0 -or $Age -gt $MaxPatchAgeDays) { 'WARN' } else { 'PASS' }
         Add-Result $Status 'Last KB' "$($Last.HotFixID) on $($Last.InstalledOn.ToString('yyyy-MM-dd')) ($Age days ago)"
     } catch { Add-Result WARN 'Last KB' "Query failed: $($_.Exception.Message)" }
+
+    # 12. Save the baseline for the post-patch check
+    try {
+        $Folder = New-Item -ItemType Directory -Path (Join-Path $env:ProgramData 'PatchCheck') -Force
+        $File = Join-Path $Folder.FullName 'baseline.json'
+        $Running = @($Services | Where-Object State -EQ 'Running')
+        @{
+            Saved   = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+            Build   = "$($OS.BuildNumber).$UBR"
+            FreeGB  = ($Drives | Where-Object DeviceID -EQ $env:SystemDrive).FreeSpace / 1GB
+            Running = @($Running.Name)
+            Stopped = @($Services | Where-Object State -NE 'Running' | Select-Object -ExpandProperty Name)
+        } | ConvertTo-Json | Set-Content -LiteralPath $File -Encoding UTF8
+        Add-Result PASS 'Baseline' "Saved, $($Running.Count) running services ($File)"
+    } catch { Add-Result WARN 'Baseline' "Not saved: $($_.Exception.Message)" }
 }
 
 Write-Host $Divider -ForegroundColor Cyan

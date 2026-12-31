@@ -1,6 +1,7 @@
 # Server Patching SOP & Validation Toolkit
 
 [![Script Linting & Validation](https://github.com/stathislag/patching-validation-toolkit/actions/workflows/lint.yml/badge.svg)](https://github.com/stathislag/patching-validation-toolkit/actions/workflows/lint.yml)
+[![Script Tests](https://github.com/stathislag/patching-validation-toolkit/actions/workflows/test.yml/badge.svg)](https://github.com/stathislag/patching-validation-toolkit/actions/workflows/test.yml)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20Server%20%7C%20Linux-0078D6?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey?style=flat-square)
 
@@ -9,7 +10,7 @@ A step-by-step procedure for patching **Windows Server** and **Linux** (SLES, RH
 Every check can be done in two ways:
 
 - 🖐️ **Manual:** run the commands yourself and compare with the expected result.
-- ⚡ **Script:** run one read-only script that does most of the checks for you.
+- ⚡ **Script:** run one script that does most of the checks for you. The second script also shows **what changed** since the first one.
 
 ```text
 1. Pre-check  →  2. Protect  →  3. Patch  →  4. Reboot & verify  →  5. Close or roll back
@@ -41,7 +42,7 @@ cd patching-validation-toolkit
 | **Windows** (PowerShell as Administrator) | `.\scripts\Invoke-PrePatchCheck.ps1` | `.\scripts\Invoke-PostPatchCheck.ps1 -ExportReport` |
 | **Linux** | `sudo ./scripts/pre-patch-check.sh` | `sudo ./scripts/post-patch-check.sh --report` |
 
-The scripts only check the server. They do not install patches, restart services or reboot. Try them on a test server first.
+The scripts only check the server. They do not install patches, restart services or reboot. The only thing they write is the saved state (the baseline) and the report. Try them on a test server first.
 
 ---
 
@@ -87,7 +88,7 @@ The scripts only check the server. They do not install patches, restart services
 .\scripts\Invoke-PrePatchCheck.ps1
 ```
 
-<img src="docs/images/windows-pre-check.svg" width="720" alt="Sample output of the Windows pre-patch check, with one warning for a waiting file rename">
+<img src="docs/images/windows-pre-check.svg" width="720" alt="Sample output of the Windows pre-patch check, with one warning for a service that is already stopped">
 
 **Linux**
 
@@ -98,6 +99,10 @@ sudo ./scripts/pre-patch-check.sh
 <img src="docs/images/linux-pre-check.svg" width="720" alt="Sample output of the Linux pre-patch check, with one warning for a service that has already failed">
 
 *The images in this guide show sample data.*
+
+The script also saves a **baseline**: the running services, the kernel or build, and the free space. The post-patch script in step 4 compares with it.
+
+> **Run it before patching, not after.** Every run replaces the baseline.
 
 > **Go or no-go:** any `FAIL` means stop and fix it first. Read every `WARN` and decide. If all is `PASS`, continue.
 
@@ -192,13 +197,23 @@ sudo systemctl reboot     # Linux
 
 ### ⚡ With the script
 
+The script compares with the baseline from step 1 and lists only the services that need attention:
+
+| Result | Meaning |
+| :--- | :--- |
+| `FAIL` Running before, not running now | It stopped during the change. Look at this first |
+| `WARN` Already stopped / already failed before patching | It was broken before you started |
+| `PASS` | Everything that ran before is running again |
+
+It tells you **which** service stopped, not **why**. For the reason, check its log: `journalctl -u <service> -b` on Linux, or Event Viewer on Windows.
+
 **Windows** (saves a report for the change ticket)
 
 ```powershell
 .\scripts\Invoke-PostPatchCheck.ps1 -ExportReport
 ```
 
-<img src="docs/images/windows-post-check.svg" width="720" alt="Sample output of the Windows post-patch check, with every check passed">
+<img src="docs/images/windows-post-check.svg" width="720" alt="Sample output of the Windows post-patch check: one service stopped during patching and one was already stopped">
 
 **Linux** (saves a report for the change ticket)
 
@@ -206,7 +221,7 @@ sudo systemctl reboot     # Linux
 sudo ./scripts/post-patch-check.sh --report
 ```
 
-<img src="docs/images/linux-post-check.svg" width="720" alt="Sample output of the Linux post-patch check, with every check passed">
+<img src="docs/images/linux-post-check.svg" width="720" alt="Sample output of the Linux post-patch check: nginx stopped during patching and backup-agent had already failed">
 
 > **Always do this one by hand:** open the application, or ask its owner to test it. A healthy server does not prove a healthy application.
 
@@ -256,11 +271,17 @@ A server with only `WARN` results still returns `0`. The Linux scripts return `2
 | `pre-patch-check.sh` | `--no-color` |
 | `post-patch-check.sh` | `--no-color`, `--report`, `--report-dir DIR` |
 
+The baseline is saved in `C:\ProgramData\PatchCheck\baseline.json` on Windows and `/var/lib/patch-check/baseline.txt` on Linux. Without it, or if it is older than 7 days, the post-patch script shows a `WARN`.
+
 For Tanium or any other automated run, add `-NoPause` so the Windows scripts do not wait for a key:
 
 ```powershell
 .\scripts\Invoke-PostPatchCheck.ps1 -NoPause -ExportReport -ReportPath C:\Temp\PatchReports
 ```
+
+### Automated tests
+
+Every change runs the scripts on GitHub: Windows Server 2022 and 2025 (PowerShell 5.1 and 7) and Ubuntu, where a test stops a service and checks that the script reports it. On openSUSE Leap, Oracle Linux, AlmaLinux and Debian containers, the tests check that the Linux scripts run without errors. They do not test a real patch and reboot.
 
 ---
 

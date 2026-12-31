@@ -1,0 +1,8 @@
+---
+# Runs the pre-patch check on every server and saves the baseline on each one.
+- name: Pre-patch check
+  ansible.builtin.import_playbook: check.yml
+  vars:
+    linux_script: pre-patch-check.sh
+    windows_script: Invoke-PrePatchCheck.ps1
+    report_name: pre-check

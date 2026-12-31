@@ -34,3 +34,17 @@ jobs:
             throw "PSScriptAnalyzer found $($results.Count) issue(s)."
           }
           Write-Host "PSScriptAnalyzer passed with 0 issues." -ForegroundColor Green
+
+  ansible-lint:
+    name: ansible-lint (Ansible)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Run ansible-lint on the playbooks
+        working-directory: ansible
+        run: |
+          pipx install --include-deps ansible-lint
+          ansible-galaxy collection install ansible.windows
+          ansible-lint --offline pre-check.yml post-check.yml check.yml

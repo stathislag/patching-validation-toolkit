@@ -1,0 +1,8 @@
+---
+# Runs the post-patch check on every server and compares with its baseline.
+- name: Post-patch check
+  ansible.builtin.import_playbook: check.yml
+  vars:
+    linux_script: post-patch-check.sh
+    windows_script: Invoke-PostPatchCheck.ps1
+    report_name: post-check

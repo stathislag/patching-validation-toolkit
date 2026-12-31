@@ -1,0 +1,4 @@
+---
+skip_list:
+  - run-once[task]     # the playbooks use the default strategy, where run_once is safe
+  - ignore-errors      # a failed server must reach the summary, not disappear

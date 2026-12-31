@@ -1,0 +1,118 @@
+---
+# Shared by pre-check.yml and post-check.yml. Do not run it directly.
+# A server that cannot be reached does not stop the others: it shows as ERROR in the summary.
+
+- name: Check the Linux servers
+  hosts: linux
+  gather_facts: false
+  become: true
+  ignore_unreachable: true
+  ignore_errors: true
+  tasks:
+    # The script module does not need Python on the server
+    - name: Run {{ linux_script }}
+      ansible.builtin.script:
+        cmd: >-
+          '{{ playbook_dir }}/../scripts/{{ linux_script }}' --no-color
+          {{ '--new-baseline' if new_baseline | default(false) | bool and report_name == 'pre-check' else '' }}
+        executable: /bin/bash
+      register: check
+      changed_when: false
+      failed_when: false   # the summary decides, from the output of the script
+
+- name: Check the Windows servers
+  hosts: windows
+  gather_facts: false
+  ignore_unreachable: true
+  ignore_errors: true
+  tasks:
+    - name: Create a temporary folder
+      ansible.windows.win_tempfile:
+        state: directory
+      register: folder
+      changed_when: false
+      failed_when: false
+
+    - name: Copy and run the script
+      when: folder.path is defined
+      block:
+        - name: Copy {{ windows_script }}
+          ansible.windows.win_copy:
+            src: "{{ playbook_dir }}/../scripts/{{ windows_script }}"
+            dest: "{{ folder.path }}\\{{ windows_script }}"
+          changed_when: false
+
+        - name: Run {{ windows_script }}
+          ansible.windows.win_command:
+            argv: >-
+              {{ ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass',
+                  '-File', folder.path ~ '\\' ~ windows_script, '-NoPause']
+                 + (['-NewBaseline'] if new_baseline | default(false) | bool and report_name == 'pre-check' else []) }}
+          register: check
+          changed_when: false
+          failed_when: false
+      always:
+        - name: Remove the temporary folder
+          ansible.windows.win_file:
+            path: "{{ folder.path }}"
+            state: absent
+          changed_when: false
+
+- name: Show the results
+  hosts: linux:windows
+  gather_facts: false
+  vars:
+    report_dir: "{{ playbook_dir }}/reports/{{ report_name }}"
+    output: "{{ check.stdout | default('') }}"
+    problems: "{{ output.splitlines() | select('match', '\\[(WARN|FAIL)\\]') | list }}"
+    status: >-
+      {{ 'ERROR' if 'RESULT:' not in output
+         else 'FAIL' if problems | select('match', '\[FAIL\]') | list
+         else 'WARN' if problems
+         else 'PASS' }}
+    reason: >-
+      {{ [check.stderr | default('', true), check.msg | default('', true),
+          folder.msg | default('', true), 'no output from the script'] | select | first | trim }}
+  tasks:
+    - name: Collect the result
+      ansible.builtin.set_fact:
+        result_status: "{{ status }}"
+        result_lines: "{{ [reason] if status == 'ERROR' else problems }}"
+
+    - name: Create the report folder
+      ansible.builtin.file:
+        path: "{{ report_dir }}"
+        state: directory
+        mode: "0700"
+      delegate_to: localhost
+      run_once: true
+
+    - name: Save the report
+      ansible.builtin.copy:
+        content: "{{ output if status != 'ERROR' else reason }}\n"
+        dest: "{{ report_dir }}/{{ inventory_hostname }}.txt"
+        mode: "0600"
+      delegate_to: localhost
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg: |-
+          {% for server in ansible_play_hosts_all %}
+          {{ '%-5s' | format(hostvars[server].result_status) }} {{ server }}
+          {% for line in hostvars[server].result_lines %}
+                {{ line }}
+          {% endfor %}
+          {% endfor %}
+          Full reports: {{ report_dir }}
+      run_once: true
+
+    - name: Stop with an error when a server needs attention
+      ansible.builtin.fail:
+        msg: "Look at: {{ bad | join(', ') }}"
+      vars:
+        bad: >-
+          {{ ansible_play_hosts_all | map('extract', hostvars)
+             | rejectattr('result_status', 'in', ['PASS', 'WARN'])
+             | map(attribute='inventory_hostname') | list }}
+      when: bad | length > 0
+      run_once: true

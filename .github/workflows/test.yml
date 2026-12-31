@@ -69,3 +69,39 @@ jobs:
           done
           echo "systemd: $state"
           docker exec host bash /repo/tests/test-linux.sh
+
+  ansible-linux:
+    name: Ansible to Ubuntu (SSH)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: pipx install --force --include-deps ansible
+      - run: ./tests/test-ansible-linux.sh
+
+  ansible-windows:
+    name: Ansible to Windows Server (WinRM)
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v5
+      - uses: Vampire/setup-wsl@v5   # Ansible needs Linux, so it runs in WSL on the same machine
+        with:
+          distribution: Ubuntu-24.04
+          wsl-version: 1
+          additional-packages: pipx python3-venv
+      - name: Create a test administrator and turn on WinRM
+        shell: powershell
+        run: |
+          $Password = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ }) + 'aA1!'
+          Write-Host "::add-mask::$Password"
+          New-LocalUser patchtest -Password (ConvertTo-SecureString $Password -AsPlainText -Force) | Out-Null
+          Add-LocalGroupMember Administrators patchtest
+          Enable-PSRemoting -Force -SkipNetworkProfileCheck
+          New-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System -Name LocalAccountTokenFilterPolicy -Value 1 -Force | Out-Null
+          "TEST_USER=patchtest", "TEST_PASSWORD=$Password", "WSLENV=TEST_USER:TEST_PASSWORD" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Run the playbooks
+        shell: wsl-bash {0}
+        run: |
+          pipx install --include-deps ansible
+          pipx inject ansible pywinrm
+          cp -r . ~/toolkit
+          PATH="$HOME/.local/bin:$PATH" bash ~/toolkit/tests/test-ansible-windows.sh

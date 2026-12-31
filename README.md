@@ -24,6 +24,7 @@ Every check can be done in two ways:
 - [Step 3: Patch](#step-3-patch)
 - [Step 4: Reboot and verify](#step-4-reboot-and-verify)
 - [Step 5: Close or roll back](#step-5-close-or-roll-back)
+- [Many servers at once (Ansible)](#many-servers-at-once-ansible)
 - [Script reference](#script-reference)
 - [Troubleshooting](#troubleshooting)
 - [Planning notes](#planning-notes)
@@ -254,6 +255,22 @@ Roll back while you are still inside the maintenance window.
 
 ---
 
+## Many servers at once (Ansible)
+
+The [`ansible`](ansible/README.md) folder runs the same scripts on a list of Windows and Linux servers and shows one summary:
+
+```text
+FAIL  linux-srv01.example.com
+      [FAIL] nginx.service : Running before, not running now (see: journalctl -u nginx.service -b)
+PASS  linux-srv02.example.com
+ERROR win-srv01.example.com
+      Connection refused
+```
+
+It only runs the checks. It does not install patches or reboot.
+
+---
+
 ## Script reference
 
 | Result | Meaning | Exit code |
@@ -281,7 +298,7 @@ For Tanium or any other automated run, add `-NoPause` so the Windows scripts do 
 
 ### Automated tests
 
-Every change runs the scripts on GitHub: Windows Server 2022 and 2025 (PowerShell 5.1 and 7) Ubuntu, openSUSE Leap, Oracle Linux, AlmaLinux and Debian. A test stops a service and checks that the script reports it. openSUSE, Oracle, AlmaLinux and Debian run in containers. A real patch and reboot is not tested.
+Every change runs the scripts on GitHub: Windows Server 2022 and 2025 (PowerShell 5.1 and 7) Ubuntu, openSUSE Leap, Oracle Linux, AlmaLinux and Debian. A test stops a service and checks that the script reports it. openSUSE, Oracle, AlmaLinux and Debian run in containers. The Ansible playbooks run against Ubuntu over SSH and Windows Server 2025 over WinRM. A real patch and reboot is not tested.
 
 ---
 

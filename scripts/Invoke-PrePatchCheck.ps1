@@ -18,7 +18,7 @@
 .PARAMETER ExcludeServices
     Automatic services to ignore.
 .PARAMETER NewBaseline
-    Replace the baseline even when the server has rebooted since it was saved.
+    Replace a baseline from the last 24 hours. The old one stays in baseline.previous.json.
 .PARAMETER NoPause
     Skip the "Press Enter to finish" prompt. Use it for automated runs.
 #>
@@ -182,18 +182,17 @@ if (-not $Principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
         Add-Result $Status 'Last KB' "$($Last.HotFixID) on $($Last.InstalledOn.ToString('yyyy-MM-dd')) ($Age days ago)"
     } catch { Add-Result WARN 'Last KB' "Query failed: $($_.Exception.Message)" }
 
-    # 12. Save the baseline for the post-patch check. Keep the old one when it is less than a
-    # day old and the server has rebooted since: patching has probably started, and a new
-    # baseline would hide what changed.
+    # 12. Save the baseline for the post-patch check. A baseline from the last 24 hours is kept,
+    # because saving a new one after patching would hide what changed.
     try {
         $Folder = New-Item -ItemType Directory -Path (Join-Path $env:ProgramData 'PatchCheck') -Force
         $File = Join-Path $Folder.FullName 'baseline.json'
         $Old = if (Test-Path -LiteralPath $File) { try { (Get-Content -LiteralPath $File -Raw | ConvertFrom-Json).Saved } catch { $null } }
-        $InUse = $Old -and [datetime]$Old -lt $OS.LastBootUpTime -and [datetime]$Old -gt (Get-Date).AddDays(-1)
         $Running = @($Services | Where-Object State -EQ 'Running')
-        if ($InUse -and -not $NewBaseline) {
-            Add-Result WARN 'Baseline' "Kept the one from $Old, the server has rebooted since (-NewBaseline replaces it)"
+        if ($Old -and [datetime]$Old -gt (Get-Date).AddDays(-1) -and -not $NewBaseline) {
+            Add-Result WARN 'Baseline' "Already saved at $Old, not replaced. To start again: -NewBaseline (you lose the comparison with $Old)"
         } else {
+            if ($Old) { Copy-Item -LiteralPath $File -Destination (Join-Path $Folder.FullName 'baseline.previous.json') -Force }
             @{
                 Saved   = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
                 Build   = "$($OS.BuildNumber).$UBR"

@@ -102,7 +102,7 @@ sudo ./scripts/pre-patch-check.sh
 
 The script also saves a **baseline**: the running services, the kernel or build, and the free space. The post-patch script in step 4 compares with it.
 
-> **Run it before patching, not after.** If you run it again after the reboot by mistake, it keeps the baseline from the last 24 hours. If there was no reboot, it replaces it.
+> **The first baseline is safe.** If someone runs the script again within 24 hours, it keeps the first baseline and shows a `WARN`. To replace it on purpose, use `-NewBaseline` or `--new-baseline`. The old one stays next to it as `baseline.previous`.
 
 > **Go or no-go:** any `FAIL` means stop and fix it first. Read every `WARN` and decide. If all is `PASS`, continue.
 
@@ -271,7 +271,7 @@ A server with only `WARN` results still returns `0`. The Linux scripts return `2
 | `pre-patch-check.sh` | `--no-color`, `--new-baseline` |
 | `post-patch-check.sh` | `--no-color`, `--report`, `--report-dir DIR` |
 
-The baseline is saved in `C:\ProgramData\PatchCheck\baseline.json` on Windows and `/var/lib/patch-check/baseline.txt` on Linux. Without it, or if it is older than 7 days, the post-patch script shows a `WARN`. Use `-NewBaseline` or `--new-baseline` to replace it on purpose.
+The baseline is saved in `C:\ProgramData\PatchCheck\baseline.json` on Windows and `/var/lib/patch-check/baseline.txt` on Linux. Without it, or if it is older than 7 days, the post-patch script shows a `WARN`.
 
 For Tanium or any other automated run, add `-NoPause` so the Windows scripts do not wait for a key:
 

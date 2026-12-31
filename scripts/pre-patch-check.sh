@@ -134,22 +134,15 @@ if [ -d /run/systemd/system ]; then
     else result PASS "Failed Units" "None"; fi
 fi
 
-# True when the baseline is less than a day old and the server has rebooted since.
-# Then patching has probably started, and a new baseline would hide what changed.
-baseline_in_use() {
-    local saved now up
-    saved=$(date -d "$(sed -n 's/^saved //p' "$BASELINE" 2>/dev/null)" +%s 2>/dev/null) || return 1
-    now=$(date +%s)
-    up=$(awk '{print int($1)}' /proc/uptime)
-    [ -s "$BASELINE" ] && [ "$saved" -lt "$((now - up))" ] && [ "$((now - saved))" -lt 86400 ]
-}
-
-# Save the baseline (root only folder, survives the reboot)
+# Save the baseline (root only folder, survives the reboot). A baseline from the last 24 hours
+# is kept, because saving a new one after patching would hide what changed.
+SAVED=$(sed -n 's/^saved //p' "$BASELINE" 2>/dev/null)
 if [ "$(id -u)" -ne 0 ]; then :
-elif [ "$NEW_BASELINE" -eq 0 ] && baseline_in_use; then
-    result WARN "Baseline" "Kept the one from $(sed -n 's/^saved //p' "$BASELINE"), the server has rebooted since (--new-baseline replaces it)"
+elif [ "$NEW_BASELINE" -eq 0 ] && [ -n "$SAVED" ] && [ "$(date -d "$SAVED" +%s)" -gt "$(date -d '24 hours ago' +%s)" ]; then
+    result WARN "Baseline" "Already saved at $SAVED, not replaced. To start again: --new-baseline (you lose the comparison with $SAVED)"
 else
     umask 077
+    if [ -n "$SAVED" ]; then cp "$BASELINE" "${BASELINE%/*}/baseline.previous.txt"; fi
     if mkdir -p "${BASELINE%/*}" && {
         echo "saved $(date '+%Y-%m-%d %H:%M:%S')"
         echo "kernel $(uname -r)"

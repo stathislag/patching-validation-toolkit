@@ -26,7 +26,7 @@ systemctl daemon-reload
 systemctl enable --now patch-test-ok patch-test-broken
 sleep 2
 
-rm -f /var/lib/patch-check/baseline.txt
+rm -rf /var/lib/patch-check
 OUT=$(./post-patch-check.sh 2>&1)
 expect "warns when there is no baseline" "[WARN] Baseline : Not found" "$OUT"
 expect "a failed service without a baseline is a FAIL" "[FAIL] patch-test-broken.service : Failed" "$OUT"
@@ -39,11 +39,16 @@ OUT=$(./post-patch-check.sh 2>&1)
 expect "service that failed before is only a WARN" "[WARN] patch-test-broken.service : Already failed before patching" "$OUT"
 if grep -q 'patch-test-ok' <<< "$OUT"; then echo "NOT OK: healthy service was reported"; ERRORS=$((ERRORS + 1)); fi
 
-# A second pre-check after the reboot must not replace the baseline
-SAVED=$(date -d "@$(($(date +%s) - $(cut -d. -f1 /proc/uptime) - 600))" '+%Y-%m-%d %H:%M:%S')
-sed -i "s/^saved .*/saved $SAVED/" /var/lib/patch-check/baseline.txt
-expect "baseline from before the reboot is kept" "[WARN] Baseline : Kept the one from $SAVED" "$(./pre-patch-check.sh 2>&1)"
+# A second pre-check must not replace the baseline, unless it is asked to or the baseline is old
+DATA=/var/lib/patch-check
+FIRST=$(cat "$DATA/baseline.txt")
+sleep 1
+expect "second pre-check warns" "[WARN] Baseline : Already saved at" "$(./pre-patch-check.sh 2>&1)"
+expect "second pre-check changes nothing" "$FIRST" "$(cat "$DATA/baseline.txt")"
 expect "--new-baseline replaces it" "[PASS] Baseline : Saved" "$(./pre-patch-check.sh --new-baseline 2>&1)"
+expect "the replaced baseline is kept as a copy" "$(head -n 1 <<< "$FIRST")" "$(cat "$DATA/baseline.previous.txt")"
+sed -i "s/^saved .*/saved $(date -d '30 hours ago' '+%Y-%m-%d %H:%M:%S')/" "$DATA/baseline.txt"
+expect "a baseline older than 24 hours is replaced" "[PASS] Baseline : Saved" "$(./pre-patch-check.sh 2>&1)"
 
 systemctl stop patch-test-ok
 DIR=$(mktemp -d)

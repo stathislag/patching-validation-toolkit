@@ -1,0 +1,27 @@
+name: Idea for a new check
+description: Something broke after a patch, and a script could have caught it
+labels: [ enhancement ]
+body:
+  - type: textarea
+    id: story
+    attributes:
+      label: What happened?
+      description: A few words are enough. Please leave out server and company names, because issues are public.
+      placeholder: "After the reboot, a network share was not mounted and nobody noticed until the morning."
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where?
+      options:
+        - Windows Server
+        - Linux
+        - Both
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: How do you check it by hand?
+      description: If you know the command, paste it here.

@@ -1,0 +1,41 @@
+name: Something is wrong
+description: A script crashed, or showed the wrong result
+labels: [ bug ]
+body:
+  - type: markdown
+    attributes:
+      value: "Thank you for reporting it. **Issues are public:** please remove server names, IP addresses, user names and company names first."
+  - type: dropdown
+    id: part
+    attributes:
+      label: What did you run?
+      options:
+        - Invoke-PrePatchCheck.ps1
+        - Invoke-PostPatchCheck.ps1
+        - pre-patch-check.sh
+        - post-patch-check.sh
+        - Ansible playbooks
+        - A command from the README
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system and version
+      placeholder: "Windows Server 2022, or SLES 15 SP7"
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: What did it show?
+      description: Paste the output here.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true

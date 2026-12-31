@@ -33,6 +33,7 @@ Every check can be done in two ways:
 - [Script reference](#script-reference)
 - [Troubleshooting](#troubleshooting)
 - [Planning notes](#planning-notes)
+- [What comes next](#what-comes-next)
 
 ---
 
@@ -333,6 +334,18 @@ Every change runs the scripts on GitHub: Windows Server 2022 and 2025 (PowerShel
 **Numbers worth tracking:** patch success rate, time from release to production for critical patches, and incidents caused by patching.
 
 > **House rule:** Plan. Snapshot. Validate. Patch. Verify. And never patch production on a Friday.
+
+---
+
+## What comes next
+
+- [ ] Wait for the services to start after a reboot, before checking them
+- [ ] An optional Ansible playbook that also installs the updates and reboots, with a confirmation first
+- [ ] One HTML report for all servers
+
+**What broke after your last reboot?** If a script can catch it, I would like to add it. [Share your idea](https://github.com/stathislag/patching-validation-toolkit/issues/new?template=new_check.yml), or see [how to contribute](CONTRIBUTING.md).
+
+If this saves you time during a maintenance window, a ⭐ helps other people find it.
 
 ## Repository layout
 

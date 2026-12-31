@@ -98,7 +98,7 @@ else result FAIL "Privileges" "Run with sudo, some checks need root"; fi
 # shellcheck disable=SC1091
 result PASS "OS Release" "$(. /etc/os-release 2>/dev/null && echo "${PRETTY_NAME:-Unknown Linux}")"
 result PASS "Kernel" "$(uname -r)"
-result PASS "Uptime" "$(uptime -p 2>/dev/null || uptime)"
+result PASS "Uptime" "$(awk '{printf "%d days, %d hours", $1/86400, $1%86400/3600}' /proc/uptime)"
 
 MEM=$(awk '/^MemTotal:/ {t=$2} /^MemAvailable:/ {a=$2} END {if (t) printf "%d", a*100/t}' /proc/meminfo)
 if [ "${MEM:-0}" -lt 10 ]; then result WARN "Memory" "${MEM:-?}% available"

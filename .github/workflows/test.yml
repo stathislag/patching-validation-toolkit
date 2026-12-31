@@ -19,7 +19,7 @@ jobs:
         os: [ windows-2022, windows-2025 ]
         shell: [ powershell, pwsh ]   # Windows PowerShell 5.1 and PowerShell 7
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Test on Windows PowerShell 5.1
         if: matrix.shell == 'powershell'
         shell: powershell
@@ -37,7 +37,7 @@ jobs:
       matrix:
         os: [ ubuntu-22.04, ubuntu-24.04 ]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: sudo ./tests/test-linux.sh
 
   containers:
@@ -53,5 +53,5 @@ jobs:
           - almalinux:9
           - debian:12
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: docker run --rm -v "$PWD:/repo:ro" ${{ matrix.image }} bash /repo/tests/test-container.sh
